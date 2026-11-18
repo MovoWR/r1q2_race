@@ -332,21 +332,23 @@ void CL_BaseMove (usercmd_t *cmd)
 
 void CL_ClampPitch (void)
 {
-	float	pitch;
+	float	delta, angle;
 
-	pitch = SHORT2ANGLE(cl.frame.playerstate.pmove.delta_angles[PITCH]);
-	if (pitch > 180)
-		pitch -= 360;
+	delta = SHORT2ANGLE(cl.frame.playerstate.pmove.delta_angles[PITCH]);
+	angle = cl.viewangles[PITCH] + delta;
 
-	if (cl.viewangles[PITCH] + pitch < -360)
-		cl.viewangles[PITCH] += 360; // wrapped
-	if (cl.viewangles[PITCH] + pitch > 360)
-		cl.viewangles[PITCH] -= 360; // wrapped
+	// A teleport can wrap the combined pitch by a full turn.
+	if (angle < -180)
+		angle += 360;
+	else if (angle > 180)
+		angle -= 360;
 
-	if (cl.viewangles[PITCH] + pitch > 89)
-		cl.viewangles[PITCH] = 89 - pitch;
-	if (cl.viewangles[PITCH] + pitch < -89)
-		cl.viewangles[PITCH] = -89 - pitch;
+	if (angle > 89)
+		angle = 89;
+	else if (angle < -89)
+		angle = -89;
+
+	cl.viewangles[PITCH] = angle - delta;
 }
 
 /*
