@@ -2408,9 +2408,9 @@ Sets cl.refdef view values
 static void CL_CalcViewValues (void)
 {
 	int			i;
+	int			max_delta = 256 * 8;
 	float		lerp, backlerp, kicklerp;
 	vec3_t		kicklerp_from, kicklerp_to;
-//	centity_t	*ent;
 	const frame_t		*oldframe;
 	const player_state_t	*ps, *ops;
 
@@ -2422,13 +2422,26 @@ static void CL_CalcViewValues (void)
 		oldframe = &cl.frame;		// previous frame was dropped or invalid
 	ops = &oldframe->playerstate;
 
-	// see if the player entity was teleported this frame
-	if ( fabs(ops->pmove.origin[0] - ps->pmove.origin[0]) > 256*8
-		|| abs(ops->pmove.origin[1] - ps->pmove.origin[1]) > 256*8
-		|| abs(ops->pmove.origin[2] - ps->pmove.origin[2]) > 256*8)
+	// Jump's frozen replay camera can travel more than 256 units between snapshots.
+	if (ps->pmove.pm_type == PM_FREEZE && ops->pmove.pm_type == PM_FREEZE &&
+		(ps->pmove.pm_flags & ops->pmove.pm_flags & PMF_NO_PREDICTION) &&
+		!cl.attractloop && Com_ServerState() != ss_demo &&
+		(unsigned)cl.playernum < MAX_CLIENTS && !Q_stricmp (cl.gamedir, "jump"))
+	{
+		const centity_t *ent = &cl_entities[cl.playernum + 1];
+
+		max_delta = 512 * 8;
+		if ((ps->pmove.pm_flags & ~ops->pmove.pm_flags & PMF_TIME_TELEPORT) ||
+			(ent->serverframe == cl.frame.serverframe &&
+			 (ent->current.event == EV_PLAYER_TELEPORT || ent->current.event == EV_OTHER_TELEPORT)))
+			ops = ps;
+	}
+
+	if (abs(ops->pmove.origin[0] - ps->pmove.origin[0]) > max_delta ||
+		abs(ops->pmove.origin[1] - ps->pmove.origin[1]) > max_delta ||
+		abs(ops->pmove.origin[2] - ps->pmove.origin[2]) > max_delta)
 		ops = ps;		// don't interpolate
 
-	//ent = &cl_entities[cl.playernum+1];
 	if (cl_nolerp->intvalue)
 		lerp = 1.0;
 	else
