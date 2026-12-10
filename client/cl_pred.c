@@ -587,7 +587,6 @@ void CL_PredictMovement (void)
 	if (!command_sync || cls.state != ca_active || cl_paused->intvalue ||
 		!cl_predict->intvalue || (cl.frame.playerstate.pmove.pm_flags & PMF_NO_PREDICTION) || frozen)
 		cl.cmdsync_view.valid = false;
-	CL_JumpResetPrediction ();
 	if (cls.state != ca_active || cl_paused->intvalue)
 	{
 		CL_JumpClear ();
@@ -666,6 +665,16 @@ void CL_PredictMovement (void)
 	pm.enhanced = cl.enhancedServer;
 	pm.strafehack = cl.strafeHack;
 	jump_command = CL_JumpLastCommand (ack, current, CL_AsyncMode () != 0 && !command_sync);
+	/* Mode 2 renders between commands. Once a server frame acknowledges every
+	 * sent command, nothing is replayed until the next one; keep the sample of
+	 * the latest command rather than hiding the strafe helper and switching
+	 * the speed display to server velocity. Every early return above clears
+	 * the sample, so no state change can leave a stale one. A retained sample
+	 * must also match the acknowledging snapshot, or a teleport, recall or
+	 * push would keep showing the old speed and yaw. */
+	if (!command_sync || jump_command >= 0 ||
+		!CL_JumpSampleConfirmed (&cl.frame.playerstate.pmove))
+		CL_JumpResetPrediction ();
 
 	if (CL_AsyncMode () && !command_sync)
 	{

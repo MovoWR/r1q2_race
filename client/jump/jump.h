@@ -19,7 +19,10 @@ typedef struct
 	float currentspeed, addspeed, forward_wish_angle;
 	float optimal, minimum, maximum, current, difference, side;
 	float gain, maximum_gain, efficiency;
+	float yaw; /* view yaw of the captured command, delta angles included */
+	short delta_yaw; /* the replay's delta_angles[YAW] for that yaw */
 } jump_sample_t;
+void CL_JumpDisplayAngles (float *current, float *difference);
 
 extern cvar_t *cl_jump;
 extern jump_sample_t cl_jump_sample;
@@ -52,6 +55,7 @@ void SH_DebugNow_f (void);
 void CL_JumpPacketSample (void);
 void CL_JumpClear (void);
 void CL_JumpResetPrediction (void);
+qboolean CL_JumpSampleConfirmed (const pmove_state_t *state);
 void CL_JumpBeginCommand (qboolean capture);
 void CL_JumpEndCommand (const pmove_new_t *pm);
 void CL_JumpAcceleration (const vec3_t forward, const vec3_t velocity,

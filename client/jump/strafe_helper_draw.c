@@ -786,8 +786,7 @@ void CL_JumpUpdateDrawSample (float frametime)
 	sh_raw.angle_optimal = cl_jump_sample.optimal;
 	sh_raw.angle_minimum = cl_jump_sample.minimum;
 	sh_raw.angle_maximum = cl_jump_sample.maximum;
-	sh_raw.angle_current = cl_jump_sample.current;
-	sh_raw.angle_diff = cl_jump_sample.difference;
+	CL_JumpDisplayAngles (&sh_raw.angle_current, &sh_raw.angle_diff);
 	sh_raw_side = cl_jump_sample.side;
 	SH_ApplyVisualSmoothing (frametime);
 	sh_previous_side = sh_raw_side;

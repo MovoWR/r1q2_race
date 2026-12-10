@@ -81,6 +81,31 @@ void CL_JumpResetPrediction (void)
 	jump_capturing = false;
 }
 
+/* Mode 2 keeps the last command's sample after the server acknowledges it.
+ * Keep it only while that snapshot agrees with the sample's velocity and view
+ * offset and shows no teleport; otherwise a teleport, recall, jump pad or
+ * knockback would rotate the strafe helper and show the old speed until the
+ * next command. Velocities are exact eighth-unit values on both sides. A lift
+ * or train moves only the origin, so small origin differences are kept; a
+ * jump over 80 units (the legacy teleport limit) is not. */
+qboolean CL_JumpSampleConfirmed (const pmove_state_t *state)
+{
+	int i;
+	float distance = 0;
+
+	if (!cl_jump_sample.prediction_valid || state->pm_type != PM_NORMAL ||
+		cl.attractloop || !CL_JumpEnabled () || (state->pm_flags & PMF_TIME_TELEPORT) ||
+		state->delta_angles[YAW] != cl_jump_sample.delta_yaw)
+		return false;
+	for (i = 0; i < 3; i++)
+	{
+		if (state->velocity[i] * 0.125f != cl_jump_sample.velocity[i])
+			return false;
+		distance += (float)fabs (state->origin[i] * 0.125f - cl_jump_sample.origin[i]);
+	}
+	return distance <= 80;
+}
+
 int CL_JumpLastCommand (int acknowledged, int current, qboolean asynchronous)
 {
 	int sequence, last, end;
@@ -115,6 +140,8 @@ void CL_JumpEndCommand (const pmove_new_t *pm)
 	jump_capturing = false;
 	jump_pending.prediction_valid = true;
 	jump_pending.command_msec = pm->cmd.msec;
+	jump_pending.yaw = pm->viewangles[YAW];
+	jump_pending.delta_yaw = pm->s.delta_angles[YAW];
 	VectorSet (jump_pending.localmove, pm->cmd.forwardmove, pm->cmd.sidemove, pm->cmd.upmove);
 	for (i = 0; i < 3; i++)
 	{
@@ -124,6 +151,38 @@ void CL_JumpEndCommand (const pmove_new_t *pm)
 	cl_jump_sample = jump_pending;
 	if (jump_pending.valid)
 		jump_previous_side = jump_pending.side;
+}
+
+/* The current angle (view to velocity) for drawing. cl_async 2 draws between
+ * commands while the camera already turns with the mouse preview, so the
+ * helper would lag the view by up to one command, then snap. Rotate the
+ * captured angle by the preview turn since that command. Optimal, minimum and
+ * maximum are relative to the view and keys, so a pure turn leaves them
+ * unchanged. A key change still shows at the next command. The captured
+ * sample, efficiency and stats stay as committed. */
+void CL_JumpDisplayAngles (float *current, float *difference)
+{
+	float angle = cl_jump_sample.current, turn;
+
+	if (CL_AsyncCommandSync () && cl_jump_sample.valid)
+	{
+		turn = cl.predicted_angles[YAW] - cl_jump_sample.yaw;
+		if (CL_JumpFinite (turn))
+		{
+			turn = (float)fmod (turn, 360.0);
+			if (turn > 180)
+				turn -= 360;
+			else if (turn < -180)
+				turn += 360;
+			angle -= turn * (float)(M_PI / 180);
+			while (angle - cl_jump_sample.optimal > M_PI)
+				angle -= 2 * (float)M_PI;
+			while (angle - cl_jump_sample.optimal < -M_PI)
+				angle += 2 * (float)M_PI;
+		}
+	}
+	*current = angle;
+	*difference = angle - cl_jump_sample.optimal;
 }
 
 void CL_JumpAcceleration (const vec3_t forward, const vec3_t velocity,
