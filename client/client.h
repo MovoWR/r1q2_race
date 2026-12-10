@@ -498,6 +498,7 @@ qboolean CL_CommandWaitPending (void);
 void CL_CommandWait (void);
 float CL_CommandFrameTime (void);
 double CL_PresentationTime (void);
+qboolean CL_RenderDue (void);
 
 extern	cvar_t	*cl_protocol;
 extern	cvar_t	*cl_test;

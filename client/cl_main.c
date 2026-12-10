@@ -4506,7 +4506,10 @@ void CL_Frame (int msec)
 			misc_frame = false;
 
 		// framerate is too high
-		if (render_delta < 1000/r_maxfps->intvalue)
+		/* Mode 2 paces r_maxfps exactly; mode 1 keeps the vanilla gate. */
+		if (command_sync)
+			render_frame = CL_RenderDue ();
+		else if (render_delta < 1000/r_maxfps->intvalue)
 			render_frame = false;
 	}
 

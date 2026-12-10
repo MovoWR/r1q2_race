@@ -98,6 +98,28 @@ double CL_PresentationTime (void)
 	return now;
 }
 
+/* Mode 2 render pacing. The legacy gate waited 1000 / r_maxfps whole
+ * milliseconds, rounded down, and discarded the overshoot, so 144 ran at
+ * 166 FPS and 240 at 250. Keep a fractional schedule on the presentation clock
+ * instead. A slightly late frame keeps the cadence; a stall longer than one
+ * interval restarts it rather than rendering a burst of catch-up frames. */
+qboolean CL_RenderDue (void)
+{
+	static double next;
+	double now = CL_PresentationTime ();
+	double interval = 1000.0 / (r_maxfps->value >= 1 ? r_maxfps->value : 1);
+
+	/* More than one interval ahead is stale (raised cap or clock fallback). */
+	if (next - now > interval)
+		next = now;
+	if (now < next)
+		return false;
+	next += interval;
+	if (next <= now)
+		next = now + interval;
+	return true;
+}
+
 static qboolean CL_TimingCheck (double *now)
 {
 	if (!timing.active)
