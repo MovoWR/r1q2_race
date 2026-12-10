@@ -257,7 +257,7 @@ static void CL_CommandSyncViewSample (vec3_t origin, vec3_t velocity)
 	const float	*from_velocity = cl.cmdsync_view.start_velocity;
 	const float	*to_velocity = cl.cmdsync_view.end_velocity;
 
-	elapsed = (float)(cls.realtime - cl.cmdsync_view.time);
+	elapsed = (float)(CL_PresentationTime () - cl.cmdsync_view.time);
 	duration = cl.cmdsync_view.msec + 8.0f;
 	if (elapsed > duration)
 	{
@@ -289,16 +289,41 @@ static void CL_CommandSyncViewSample (vec3_t origin, vec3_t velocity)
 	}
 }
 
+/* The part of a snapshot correction still shown. It fades linearly to zero,
+ * like the legacy backlerp offset, so a push from a lift, train, jump pad or
+ * knockback follows the server frame (and movers drawn with cl.lerpfrac)
+ * instead of being absorbed within one command. */
+static void CL_CommandSyncViewOffset (vec3_t offset)
+{
+	int		i;
+	float	fade = 0;
+
+	if (cl.cmdsync_view.offset_duration > 0)
+	{
+		fade = 1 - (float)(CL_PresentationTime () - cl.cmdsync_view.offset_time) /
+			cl.cmdsync_view.offset_duration;
+		if (fade < 0)
+			fade = 0;
+		else if (fade > 1)
+			fade = 1;
+	}
+	for (i = 0; i < 3; i++)
+		offset[i] = cl.cmdsync_view.offset[i] * fade;
+}
+
 /* One full-command collision forecast, with continuous view velocity.
  * It never enters the command ring or prediction-error history. */
 static void CL_CommandSyncView (pmove_new_t *pm, int current)
 {
-	int			i, msec, slot = (current - 1) & (CMD_BACKUP - 1);
-	float		distance = 0, slope, limit;
-	vec3_t		origin, previous, velocity;
+	int			i, msec, frame_msec, slot = (current - 1) & (CMD_BACKUP - 1);
+	int			sequence = cl.cmdsync_view.sequence - 1;
+	float		distance = 0, correction = 0, slope, limit, duration;
+	vec3_t		origin, previous, velocity, display, offset, shift;
 	pmove_new_t	forecast, next;
-	qboolean	jump, changed;
+	qboolean	jump, changed, anchored, continuous, measured, teleport;
 	usercmd_t	*cmd = &cl.cmds[slot];
+	const frame_t		*oldframe;
+	const centity_t		*player;
 
 	for (i = 0; i < 3; i++)
 	{
@@ -340,11 +365,34 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 		 * presentation only: it never enters cl.cmds, history or Jump capture. */
 		next = forecast;
 		Pmove (&next);
+		/* A teleport or Jump recall must cut, not fade. The replay's teleport
+		 * flag can already have expired (it lasts 14-20 commands, which a
+		 * high cl_maxfps replay or the server can use up), so also check the
+		 * new snapshot's flag and event and a changed view-angle offset. */
+		teleport = (pm->s.pm_flags & PMF_TIME_TELEPORT) ||
+			(cl.cmdsync_view.valid &&
+			 memcmp (pm->s.delta_angles, cl.cmdsync_view.base.delta_angles, sizeof (pm->s.delta_angles)));
+		if (cl.cmdsync_view.serverframe != cl.frame.serverframe)
+		{
+			oldframe = &cl.frames[(cl.frame.serverframe - 1) & UPDATE_MASK];
+			if ((cl.frame.playerstate.pmove.pm_flags & PMF_TIME_TELEPORT) &&
+				(!oldframe->valid || oldframe->serverframe != cl.frame.serverframe - 1 ||
+				 !(oldframe->playerstate.pmove.pm_flags & PMF_TIME_TELEPORT)))
+				teleport = true;
+			if ((unsigned)cl.playernum < MAX_CLIENTS)
+			{
+				player = &cl_entities[cl.playernum + 1];
+				if (player->serverframe == cl.frame.serverframe &&
+					(player->current.event == EV_PLAYER_TELEPORT ||
+					 player->current.event == EV_OTHER_TELEPORT))
+					teleport = true;
+			}
+		}
 		cl.cmdsync_view.serverframe = cl.frame.serverframe;
 		/* Movers can change the forecast without changing player state.
 		 * Only the endpoints and vertical velocities shape this curve; flags
 		 * such as ducking must not restart an otherwise unchanged view. */
-		if (!changed &&
+		if (!changed && !teleport &&
 			!memcmp (cl.cmdsync_view.forecast.origin, forecast.s.origin, sizeof (forecast.s.origin)) &&
 			cl.cmdsync_view.forecast.velocity[2] == forecast.s.velocity[2] &&
 			!memcmp (cl.cmdsync_view.next_forecast.origin, next.s.origin, sizeof (next.s.origin)) &&
@@ -353,19 +401,86 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 			cl.cmdsync_view.forecast = forecast.s;
 			cl.cmdsync_view.next_forecast = next.s;
 			CL_CommandSyncViewSample (cl.predicted_origin, velocity);
+			CL_CommandSyncViewOffset (offset);
+			VectorAdd (cl.predicted_origin, offset, cl.predicted_origin);
 			return;
 		}
+
+		/* Separate a snapshot correction from new input: find the committed
+		 * state the curve aimed from (after command `sequence`) as the newest
+		 * snapshot now places it. Without a new command that is this replay;
+		 * otherwise the acknowledged snapshot or this replay of that command. */
+		VectorClear (shift);
+		measured = false;
+		if (cl.cmdsync_view.valid)
+		{
+			if (cl.cmdsync_view.sequence == current)
+			{
+				for (i = 0; i < 3; i++)
+					shift[i] = origin[i];
+				measured = true;
+			}
+			else if (sequence == cls.netchan.incoming_acknowledged)
+			{
+				for (i = 0; i < 3; i++)
+					shift[i] = cl.frame.playerstate.pmove.origin[i] * 0.125f;
+				measured = true;
+			}
+			else if (sequence > cls.netchan.incoming_acknowledged && sequence < current &&
+				cl.predicted_sequences[sequence & (CMD_BACKUP - 1)] == sequence + 1)
+			{
+				for (i = 0; i < 3; i++)
+					shift[i] = cl.predicted_origins[sequence & (CMD_BACKUP - 1)][i] * 0.125f;
+				measured = true;
+			}
+			if (measured)
+			{
+				for (i = 0; i < 3; i++)
+				{
+					shift[i] -= cl.cmdsync_view.base.origin[i] * 0.125f;
+					correction += fabsf (shift[i]);
+				}
+			}
+		}
+		/* Teleports and corrections beyond the legacy 80-unit limit snap. The
+		 * limit applies to the correction itself, not to the forecast lead. */
+		continuous = cl.cmdsync_view.valid && !teleport &&
+			(measured ? correction <= 80 : distance <= 80);
+		/* A snapshot without a new command keeps the curve's clock: restarting
+		 * it would stretch the remaining motion and then catch up. */
+		anchored = continuous && cl.cmdsync_view.sequence == current && cl.cmdsync_view.msec == msec;
 		VectorCopy (origin, previous);
 		VectorClear (velocity);
-		if (cl.cmdsync_view.valid && distance <= 80 &&
-			!(pm->s.pm_flags & PMF_TIME_TELEPORT))
-			CL_CommandSyncViewSample (previous, velocity);
-		jump = (pm->s.pm_flags & PMF_JUMP_HELD) &&
+		VectorClear (display);
+		if (continuous)
+		{
+			CL_CommandSyncViewSample (display, velocity);
+			CL_CommandSyncViewOffset (offset);
+			if (anchored)
+			{
+				VectorCopy (cl.cmdsync_view.start_velocity, velocity);
+				for (i = 0; i < 3; i++)
+					previous[i] = cl.cmdsync_view.start[i] + shift[i];
+			}
+			else
+			{
+				for (i = 0; i < 3; i++)
+					previous[i] = display[i] + shift[i];
+			}
+			VectorAdd (display, offset, display);
+		}
+		else
+		{
+			VectorClear (cl.cmdsync_view.offset);
+			cl.cmdsync_view.offset_duration = 0;
+		}
+		jump = !anchored && (pm->s.pm_flags & PMF_JUMP_HELD) &&
 			(!cl.cmdsync_view.valid || !(cl.cmdsync_view.base.pm_flags & PMF_JUMP_HELD)) &&
 			(!cl.cmdsync_view.valid || pm->s.velocity[2] > cl.cmdsync_view.base.velocity[2]);
 		cl.cmdsync_view.valid = true;
 		cl.cmdsync_view.sequence = current;
-		cl.cmdsync_view.time = cls.realtime;
+		if (!anchored)
+			cl.cmdsync_view.time = CL_PresentationTime ();
 		cl.cmdsync_view.msec = msec;
 		cl.cmdsync_view.base = pm->s;
 		cl.cmdsync_view.forecast = forecast.s;
@@ -416,8 +531,27 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 			else if (fabsf (cl.cmdsync_view.next_end_velocity[i]) > limit)
 				cl.cmdsync_view.next_end_velocity[i] = 3 * slope;
 		}
+		if (continuous && (anchored || correction > 0))
+		{
+			/* Keep the displayed position. The difference fades by the server
+			 * time of the snapshot that brought it, as backlerp does, and at
+			 * least over one command when that snapshot arrived late. */
+			frame_msec = cl.settings[SVSET_FPS] > 0 ? 1000 / cl.settings[SVSET_FPS] : 100;
+			duration = (float)(cl.frame.servertime - cl.time);
+			if (duration > frame_msec)
+				duration = (float)frame_msec;
+			if (duration < msec)
+				duration = (float)msec;
+			CL_CommandSyncViewSample (origin, velocity);
+			for (i = 0; i < 3; i++)
+				cl.cmdsync_view.offset[i] = display[i] - origin[i];
+			cl.cmdsync_view.offset_time = CL_PresentationTime ();
+			cl.cmdsync_view.offset_duration = duration;
+		}
 	}
 	CL_CommandSyncViewSample (cl.predicted_origin, velocity);
+	CL_CommandSyncViewOffset (offset);
+	VectorAdd (cl.predicted_origin, offset, cl.predicted_origin);
 }
 
 /*
@@ -439,6 +573,9 @@ void CL_PredictMovement (void)
 	int			oldz;
 	int jump_command;
 	qboolean command_sync = CL_AsyncCommandSync ();
+	/* Demos freeze the player (PM_FREEZE), so there is nothing to forecast;
+	 * the legacy error offset interpolates their snapshots instead. */
+	qboolean frozen = cl.attractloop || cl.frame.playerstate.pmove.pm_type == PM_FREEZE;
 	usercmd_t preview;
 	vec3_t preview_angles;
 
@@ -448,7 +585,7 @@ void CL_PredictMovement (void)
 	else
 		VectorCopy (cl.viewangles, preview_angles);
 	if (!command_sync || cls.state != ca_active || cl_paused->intvalue ||
-		!cl_predict->intvalue || (cl.frame.playerstate.pmove.pm_flags & PMF_NO_PREDICTION))
+		!cl_predict->intvalue || (cl.frame.playerstate.pmove.pm_flags & PMF_NO_PREDICTION) || frozen)
 		cl.cmdsync_view.valid = false;
 	CL_JumpResetPrediction ();
 	if (cls.state != ca_active || cl_paused->intvalue)
@@ -629,7 +766,7 @@ void CL_PredictMovement (void)
 	cl.predicted_origin[1] = pm.s.origin[1]*0.125f;
 	cl.predicted_origin[2] = pm.s.origin[2]*0.125f;
 
-	if (command_sync)
+	if (command_sync && !frozen)
 		CL_CommandSyncView (&pm, current);
 
 	FastVectorCopy (pm.viewangles, cl.predicted_angles);

@@ -76,6 +76,28 @@ static qboolean CL_TimingNow (double *milliseconds)
 	return true;
 }
 
+/* Presentation-only clock for the mode 2 view curve. Commands, cl.time and
+ * cls.realtime keep the engine's millisecond clock; this only places a render
+ * on the curve at its actual time instead of the last whole millisecond.
+ * Keep the same time base if the high-resolution clock fails. */
+double CL_PresentationTime (void)
+{
+	static qboolean failed;
+	static double now;
+	static uint32 last_realtime;
+	double sample;
+
+	if (!failed && CL_TimingNow (&sample))
+		now = sample;
+	else
+	{
+		failed = true;
+		now += (uint32)(cls.realtime - last_realtime);
+	}
+	last_realtime = cls.realtime;
+	return now;
+}
+
 static qboolean CL_TimingCheck (double *now)
 {
 	if (!timing.active)
@@ -177,7 +199,7 @@ void CL_TimingRender (qboolean begin)
 		if (CL_AsyncMode () == 2 && cl.cmdsync_view.valid)
 		{
 			/* Both forecast segments: one interval plus 8 ms, then one interval. */
-			hold = cls.realtime - cl.cmdsync_view.time - 2 * cl.cmdsync_view.msec - 8;
+			hold = (int)(CL_PresentationTime () - cl.cmdsync_view.time) - 2 * cl.cmdsync_view.msec - 8;
 			if (hold > timing.forecast_hold)
 				timing.forecast_hold = hold;
 		}

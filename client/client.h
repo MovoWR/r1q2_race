@@ -212,11 +212,17 @@ typedef struct client_state_s
 	struct
 	{
 		qboolean valid;
-		int sequence, time, msec, serverframe;
+		int sequence, msec, serverframe;
+		double time; // CL_PresentationTime at the last rebase
 		pmove_state_t base, forecast, next_forecast;
 		vec3_t start, end, next_end;
 		vec3_t start_velocity, end_velocity;
 		vec3_t next_start_velocity, next_end_velocity;
+		/* Snapshot correction still shown, fading to zero over offset_duration
+		 * ms from offset_time, as the legacy backlerp offset does. */
+		vec3_t offset;
+		double offset_time;
+		float offset_duration;
 	} cmdsync_view; // presentation only; cleared with client state
 
 
@@ -491,6 +497,7 @@ qboolean CL_AsyncCommandSync (void);
 qboolean CL_CommandWaitPending (void);
 void CL_CommandWait (void);
 float CL_CommandFrameTime (void);
+double CL_PresentationTime (void);
 
 extern	cvar_t	*cl_protocol;
 extern	cvar_t	*cl_test;
