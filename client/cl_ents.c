@@ -2457,6 +2457,11 @@ static void CL_CalcViewValues (void)
 		else
 			backlerp = 1.0;
 
+		/* Mode 2 rebases its view curve from the displayed position after a
+		 * correction; the legacy error offset would apply the same miss twice. */
+		if (CL_AsyncCommandSync () && cl.cmdsync_view.valid)
+			backlerp = 0;
+
 		for (i=0 ; i<3 ; i++)
 		{
 			cl.refdef.vieworg[i] = cl.predicted_origin[i] + ops->viewoffset[i] 

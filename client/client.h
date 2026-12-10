@@ -213,9 +213,10 @@ typedef struct client_state_s
 	{
 		qboolean valid;
 		int sequence, time, msec, serverframe;
-		pmove_state_t base, forecast;
-		vec3_t start, end;
+		pmove_state_t base, forecast, next_forecast;
+		vec3_t start, end, next_end;
 		vec3_t start_velocity, end_velocity;
+		vec3_t next_start_velocity, next_end_velocity;
 	} cmdsync_view; // presentation only; cleared with client state
 
 

@@ -246,14 +246,28 @@ int		EXPORT CL_PMpointcontents (vec3_t point)
 }
 
 /* Evaluate presentation without changing the committed command or forecast.
- * The extra 8 ms on all axes absorbs small scheduling slips during jumps too. */
+ * The extra 8 ms on all axes absorbs small scheduling slips during jumps too.
+ * A later command continues along a second collision-checked forecast for one
+ * more interval instead of holding and then catching up; after that it holds. */
 static void CL_CommandSyncViewSample (vec3_t origin, vec3_t velocity)
 {
 	int		i;
 	float	fraction, elapsed, duration, delta, start, end;
+	const float	*from = cl.cmdsync_view.start, *to = cl.cmdsync_view.end;
+	const float	*from_velocity = cl.cmdsync_view.start_velocity;
+	const float	*to_velocity = cl.cmdsync_view.end_velocity;
 
 	elapsed = (float)(cls.realtime - cl.cmdsync_view.time);
 	duration = cl.cmdsync_view.msec + 8.0f;
+	if (elapsed > duration)
+	{
+		elapsed -= duration;
+		duration = (float)cl.cmdsync_view.msec;
+		from = cl.cmdsync_view.end;
+		to = cl.cmdsync_view.next_end;
+		from_velocity = cl.cmdsync_view.next_start_velocity;
+		to_velocity = cl.cmdsync_view.next_end_velocity;
+	}
 	fraction = elapsed / duration;
 	if (fraction < 0)
 		fraction = 0;
@@ -262,10 +276,10 @@ static void CL_CommandSyncViewSample (vec3_t origin, vec3_t velocity)
 
 	for (i = 0; i < 3; i++)
 	{
-		delta = cl.cmdsync_view.end[i] - cl.cmdsync_view.start[i];
-		start = cl.cmdsync_view.start_velocity[i] * duration - delta;
-		end = cl.cmdsync_view.end_velocity[i] * duration - delta;
-		origin[i] = cl.cmdsync_view.start[i] + delta * fraction +
+		delta = to[i] - from[i];
+		start = from_velocity[i] * duration - delta;
+		end = to_velocity[i] * duration - delta;
+		origin[i] = from[i] + delta * fraction +
 			start * fraction * (1 - fraction) * (1 - fraction) -
 			end * fraction * fraction * (1 - fraction);
 		velocity[i] = (delta + start * (3 * fraction * fraction - 4 * fraction + 1) +
@@ -282,7 +296,7 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 	int			i, msec, slot = (current - 1) & (CMD_BACKUP - 1);
 	float		distance = 0, slope, limit;
 	vec3_t		origin, previous, velocity;
-	pmove_new_t	forecast;
+	pmove_new_t	forecast, next;
 	qboolean	jump, changed;
 	usercmd_t	*cmd = &cl.cmds[slot];
 
@@ -322,15 +336,22 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 		if (!forecast.cmd.msec)
 			forecast.cmd.msec = 1;
 		Pmove (&forecast);
+		/* Repeat the same command once more for late commands. This copy is
+		 * presentation only: it never enters cl.cmds, history or Jump capture. */
+		next = forecast;
+		Pmove (&next);
 		cl.cmdsync_view.serverframe = cl.frame.serverframe;
 		/* Movers can change the forecast without changing player state.
-		 * Only the endpoint and vertical velocity shape this curve; flags
+		 * Only the endpoints and vertical velocities shape this curve; flags
 		 * such as ducking must not restart an otherwise unchanged view. */
 		if (!changed &&
 			!memcmp (cl.cmdsync_view.forecast.origin, forecast.s.origin, sizeof (forecast.s.origin)) &&
-			cl.cmdsync_view.forecast.velocity[2] == forecast.s.velocity[2])
+			cl.cmdsync_view.forecast.velocity[2] == forecast.s.velocity[2] &&
+			!memcmp (cl.cmdsync_view.next_forecast.origin, next.s.origin, sizeof (next.s.origin)) &&
+			cl.cmdsync_view.next_forecast.velocity[2] == next.s.velocity[2])
 		{
 			cl.cmdsync_view.forecast = forecast.s;
+			cl.cmdsync_view.next_forecast = next.s;
 			CL_CommandSyncViewSample (cl.predicted_origin, velocity);
 			return;
 		}
@@ -348,9 +369,13 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 		cl.cmdsync_view.msec = msec;
 		cl.cmdsync_view.base = pm->s;
 		cl.cmdsync_view.forecast = forecast.s;
+		cl.cmdsync_view.next_forecast = next.s;
 		VectorCopy (previous, cl.cmdsync_view.start);
 		for (i = 0; i < 3; i++)
+		{
 			cl.cmdsync_view.end[i] = forecast.s.origin[i] * 0.125f;
+			cl.cmdsync_view.next_end[i] = next.s.origin[i] * 0.125f;
+		}
 		for (i = 0; i < 3; i++)
 		{
 			cl.cmdsync_view.start_velocity[i] = velocity[i];
@@ -373,6 +398,23 @@ static void CL_CommandSyncView (pmove_new_t *pm, int current)
 				cl.cmdsync_view.end_velocity[i] = 0;
 			else if (fabsf (cl.cmdsync_view.end_velocity[i]) > limit)
 				cl.cmdsync_view.end_velocity[i] = 3 * slope;
+
+			/* The second segment continues with the first one's final tangent,
+			 * under the same monotone limits for its own endpoints. */
+			slope = (cl.cmdsync_view.next_end[i] - cl.cmdsync_view.end[i]) / msec;
+			cl.cmdsync_view.next_start_velocity[i] = cl.cmdsync_view.end_velocity[i];
+			cl.cmdsync_view.next_end_velocity[i] = slope;
+			if (i == 2)
+				cl.cmdsync_view.next_end_velocity[i] = next.s.velocity[i] * 0.000125f;
+			limit = 3 * fabsf (slope);
+			if (cl.cmdsync_view.next_start_velocity[i] * slope <= 0)
+				cl.cmdsync_view.next_start_velocity[i] = 0;
+			else if (fabsf (cl.cmdsync_view.next_start_velocity[i]) > limit)
+				cl.cmdsync_view.next_start_velocity[i] = 3 * slope;
+			if (cl.cmdsync_view.next_end_velocity[i] * slope <= 0)
+				cl.cmdsync_view.next_end_velocity[i] = 0;
+			else if (fabsf (cl.cmdsync_view.next_end_velocity[i]) > limit)
+				cl.cmdsync_view.next_end_velocity[i] = 3 * slope;
 		}
 	}
 	CL_CommandSyncViewSample (cl.predicted_origin, velocity);

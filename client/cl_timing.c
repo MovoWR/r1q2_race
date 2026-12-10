@@ -176,7 +176,8 @@ void CL_TimingRender (qboolean begin)
 		timing.rendering = true;
 		if (CL_AsyncMode () == 2 && cl.cmdsync_view.valid)
 		{
-			hold = cls.realtime - cl.cmdsync_view.time - cl.cmdsync_view.msec - 8;
+			/* Both forecast segments: one interval plus 8 ms, then one interval. */
+			hold = cls.realtime - cl.cmdsync_view.time - 2 * cl.cmdsync_view.msec - 8;
 			if (hold > timing.forecast_hold)
 				timing.forecast_hold = hold;
 		}
