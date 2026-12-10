@@ -498,7 +498,11 @@ qboolean CL_CommandWaitPending (void);
 void CL_CommandWait (void);
 float CL_CommandFrameTime (void);
 double CL_PresentationTime (void);
-qboolean CL_RenderDue (void);
+qboolean CL_RenderDue (double command_in);
+void CL_RenderMeasure (qboolean begin);
+void CL_RenderDisplay (int refresh, int swap_interval);
+qboolean CL_JumpDisplayTiming (int *refresh, int *swap_interval);
+qboolean CL_JumpDisplayBusy (void);
 
 extern	cvar_t	*cl_protocol;
 extern	cvar_t	*cl_test;

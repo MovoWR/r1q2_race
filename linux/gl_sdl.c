@@ -1739,15 +1739,18 @@ static qboolean EXPORT SDL2_DisplayRead (jump_display_settings_t *out, unsigned 
 		SDL_GetWindowPosition (sdl_window, &out->window.x, &out->window.y);
 		SDL_GetWindowSize (sdl_window, &out->window.width, &out->window.height);
 	}
-	else if (out->mode == JUMP_DISPLAY_EXCLUSIVE)
+	if (SDL_GetCurrentDisplayMode (display, &mode) == 0)
 	{
-		if (SDL_GetCurrentDisplayMode (display, &mode) < 0)
-			return false;
-		out->width = mode.w;
-		out->height = mode.h;
 		out->refresh = mode.refresh_rate;
-		out->depth = SDL_BITSPERPIXEL (mode.format);
+		if (out->mode == JUMP_DISPLAY_EXCLUSIVE)
+		{
+			out->width = mode.w;
+			out->height = mode.h;
+			out->depth = SDL_BITSPERPIXEL (mode.format);
+		}
 	}
+	else if (out->mode == JUMP_DISPLAY_EXCLUSIVE)
+		return false;
 	out->window_flags = sdl_window_flags;
 	SDL2_ProbeSwap ();
 	out->vsync = SDL_GL_GetSwapInterval ();

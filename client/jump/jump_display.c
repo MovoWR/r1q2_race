@@ -43,6 +43,22 @@ qboolean CL_JumpDisplayAvailable (void)
 	return display_api && display_api->Available ();
 }
 
+/* Refresh rate of the monitor holding the window and the swap interval in
+ * effect, for mode 2 render pacing. Reading enumerates monitors: call it only
+ * when they can change, not every frame. */
+qboolean CL_JumpDisplayTiming (int *refresh, int *swap_interval)
+{
+	jump_display_settings_t current;
+	unsigned int capabilities = 0;
+
+	if (!CL_JumpDisplayAvailable () || display_trial.applying || display_trial.committing ||
+		!display_api->Read (&current, &capabilities))
+		return false;
+	*refresh = current.refresh;
+	*swap_interval = capabilities & JUMP_DISPLAY_CAP_VSYNC ? current.vsync : 0;
+	return true;
+}
+
 qboolean CL_JumpDisplayBusy (void)
 {
 	return display_trial.active || display_trial.applying || display_trial.committing;

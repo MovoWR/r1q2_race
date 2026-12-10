@@ -60,6 +60,7 @@ typedef struct
 void CL_JumpDisplayInit (void);
 qboolean CL_JumpDisplayAvailable (void);
 qboolean CL_JumpDisplayBusy (void);
+qboolean CL_JumpDisplayTiming (int *refresh, int *swap_interval);
 qboolean CL_JumpDisplayActive (void);
 qboolean CL_JumpDisplayToggle (void);
 void CL_JumpDisplaySnapshot (jump_display_snapshot_t *out);

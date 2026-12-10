@@ -4249,6 +4249,37 @@ void CL_LoadDeferredModels (void)
 	}
 }
 
+/* Mode 2 renders no faster than the display when vsync is on (see
+ * CL_RenderDisplay). Re-read the display after a render, once a changed swap
+ * interval has been applied. Monitor moves and desktop refresh changes can
+ * also happen outside the client. Check occasionally after a command send,
+ * when monitor enumeration has the most time before the next deadline. */
+static void CL_RenderDisplayUpdate (qboolean force, qboolean rendered, qboolean sent)
+{
+	static float swap = -1e9f;
+	static qboolean prepped, busy;
+	static uint32 checked;
+	static int interval;
+	float value = Cvar_VariableValue ("gl_swapinterval");
+	qboolean trial = CL_JumpDisplayBusy ();
+	int refresh;
+
+	if (force || value != swap || cl.refresh_prepped != prepped || trial != busy)
+	{
+		if (!rendered)
+			return;
+	}
+	else if (!sent || (!value && !interval) || cls.realtime - checked < 2000u)
+		return;
+	checked = cls.realtime;
+	swap = value;
+	prepped = cl.refresh_prepped;
+	busy = trial;
+	if (!CL_JumpDisplayTiming (&refresh, &interval))
+		refresh = interval = 0;
+	CL_RenderDisplay (refresh, interval);
+}
+
 void CL_SendCommand_Synchronous (void)
 {
 	CL_JumpClientFrame ();
@@ -4403,6 +4434,7 @@ void CL_Frame (int msec)
 	static int previous_async = -1;
 	static qboolean finish_async_input;
 	qboolean command_sync;
+	qboolean refresh_changed = false;
 	int render_msec;
 
 	//static int inputCount = 0;
@@ -4506,9 +4538,13 @@ void CL_Frame (int msec)
 			misc_frame = false;
 
 		// framerate is too high
-		/* Mode 2 paces r_maxfps exactly; mode 1 keeps the vanilla gate. */
+		/* Mode 2 paces r_maxfps exactly; mode 1 keeps the vanilla gate.
+		 * In game, a render waits rather than overlap the next command. That
+		 * command fires when packet_delta reaches ceil (1000 / cl_maxfps);
+		 * the clock is part-way into a millisecond, so count one ms less. */
 		if (command_sync)
-			render_frame = CL_RenderDue ();
+			render_frame = CL_RenderDue (packet_frame || cls.state != ca_active ? -1 :
+				ceil (1000 / cl_maxfps->value) - packet_delta - 1);
 		else if (render_delta < 1000/r_maxfps->intvalue)
 			render_frame = false;
 	}
@@ -4614,11 +4650,15 @@ void CL_Frame (int msec)
 			if (vid_ref->modified)
 			{
 				VID_ReloadRefresh ();
+				refresh_changed = true;
 			}
 		}
 		
 		if (!cl.refresh_prepped && cls.state == ca_active)
+		{
 			CL_PrepRefresh ();
+			refresh_changed = true;
+		}
 
 		// predict all unacknowledged movements
 		CL_PredictMovement ();
@@ -4636,9 +4676,10 @@ void CL_Frame (int msec)
 
 		// update the screen
 		CL_TimingRender (true);
+		CL_RenderMeasure (true);
 		SCR_UpdateScreen ();
+		CL_RenderMeasure (false);
 		CL_TimingRender (false);
-
 		// update audio
 		S_Update (cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up);
 
@@ -4652,6 +4693,8 @@ void CL_Frame (int msec)
 		CL_RunLightStyles ();
 		SCR_RunConsole ();
 	}
+	if (command_sync && (render_frame || packet_frame))
+		CL_RenderDisplayUpdate (refresh_changed, render_frame, packet_frame);
 	client_frame_active = false;
 		//cls.framecount++;
 	//}

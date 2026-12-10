@@ -98,25 +98,96 @@ double CL_PresentationTime (void)
 	return now;
 }
 
-/* Mode 2 render pacing. The legacy gate waited 1000 / r_maxfps whole
- * milliseconds, rounded down, and discarded the overshoot, so 144 ran at
- * 166 FPS and 240 at 250. Keep a fractional schedule on the presentation clock
- * instead. A slightly late frame keeps the cadence; a stall longer than one
- * interval restarts it rather than rendering a burst of catch-up frames. */
-qboolean CL_RenderDue (void)
+/* Mode 2 render pacing, in presentation-clock milliseconds. Renders and
+ * commands share one thread, so a render that is still running (or waiting in
+ * a vsync buffer swap) at a command boundary delays that command and stretches
+ * its msec. Pacing only moves renders; commands keep their schedule. */
+static struct
 {
-	static double next;
+	double next;     /* scheduled start of the next render */
+	double started;  /* start of the render being measured */
+	double cost;     /* render time without swap waits: falls fast, rises slowly */
+	double expected; /* render time including swap waits: rises fast, falls slowly */
+	double period;   /* render interval with vsync on, 0 when off or unknown */
+	int measured;    /* renders measured, saturating */
+	qboolean rendering;
+} render_pacing;
+
+/* Set from the window's display: one render per refresh (per swap interval)
+ * at 0.2% above the refresh rate. Rendering faster fills the swap queue so
+ * every swap blocks for most of a refresh; the small excess only makes a swap
+ * wait briefly now and then, which CL_RenderMeasure uses to re-align. */
+void CL_RenderDisplay (int refresh, int swap_interval)
+{
+	if (swap_interval < 0 && swap_interval >= -4)
+		swap_interval = -swap_interval; /* adaptive vsync paces the same way */
+	render_pacing.period = refresh >= 2 && refresh <= 1000 && swap_interval > 0 && swap_interval <= 4 ?
+		998.0 * swap_interval / refresh : 0;
+}
+
+/* Called around each render to learn how long renders take. */
+void CL_RenderMeasure (qboolean begin)
+{
+	double now = CL_PresentationTime (), elapsed;
+
+	if (begin)
+	{
+		render_pacing.started = now;
+		render_pacing.rendering = true;
+		return;
+	}
+	if (!render_pacing.rendering)
+		return;
+	render_pacing.rendering = false;
+	elapsed = now - render_pacing.started;
+	if (elapsed < 0)
+		elapsed = 0;
+	if (render_pacing.expected < elapsed)
+		render_pacing.expected = elapsed;
+	else
+		render_pacing.expected += (elapsed - render_pacing.expected) * 0.05;
+	if (!render_pacing.measured)
+		render_pacing.cost = elapsed;
+	else if (render_pacing.period > 0 && elapsed > render_pacing.cost + 1)
+	{
+		/* Align to the next vblank without shortening a slower r_maxfps interval. */
+		double next = now + render_pacing.period - render_pacing.cost;
+		if (next > render_pacing.next)
+			render_pacing.next = next;
+	}
+	if (elapsed < render_pacing.cost)
+		render_pacing.cost = elapsed;
+	else
+		render_pacing.cost += (elapsed - render_pacing.cost) * 0.02;
+	if (render_pacing.measured < 1000)
+		render_pacing.measured++;
+}
+
+/* The legacy gate waited 1000 / r_maxfps whole milliseconds, rounded down,
+ * and discarded the overshoot, so 144 ran at 166 FPS and 240 at 250. Keep a
+ * fractional schedule instead. A slightly late frame keeps the cadence; a
+ * stall longer than one interval restarts it rather than rendering a burst.
+ * command_in is the earliest time until the next command, or negative when
+ * none is pending (one is sent this frame, or not in game). */
+qboolean CL_RenderDue (double command_in)
+{
 	double now = CL_PresentationTime ();
 	double interval = 1000.0 / (r_maxfps->value >= 1 ? r_maxfps->value : 1);
 
+	if (render_pacing.period > interval)
+		interval = render_pacing.period;
 	/* More than one interval ahead is stale (raised cap or clock fallback). */
-	if (next - now > interval)
-		next = now;
-	if (now < next)
+	if (render_pacing.next - now > interval)
+		render_pacing.next = now;
+	if (now < render_pacing.next)
 		return false;
-	next += interval;
-	if (next <= now)
-		next = now + interval;
+	/* Commands first: a render that would still be running at the next
+	 * command boundary waits and runs right after that command instead. */
+	if (command_in >= 0 && render_pacing.expected + 0.5 > command_in)
+		return false;
+	render_pacing.next += interval;
+	if (render_pacing.next <= now)
+		render_pacing.next = now + interval;
 	return true;
 }
 
