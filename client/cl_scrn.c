@@ -1755,6 +1755,7 @@ text to the screen.
 void SCR_UpdateScreen (void)
 {
 	present_scope_t hud;
+	qboolean opaque;
 #ifdef CL_STEREO_SUPPORT
 	int i;
 	int numframes;
@@ -1809,6 +1810,19 @@ void SCR_UpdateScreen (void)
 #endif
 		CL_JumpLayoutPrepare ();
 		HUD_LayoutFrame ();
+		opaque = CL_JumpUIOpaque ();
+		if (opaque)
+		{
+#ifdef CINEMATICS
+			if (cl.cinematicpalette_active)
+			{
+				re.CinematicSetPalette (NULL);
+				cl.cinematicpalette_active = false;
+			}
+#endif
+			/* Also clear stale pixels during loading and cinematics. */
+			re.DrawFill (0, 0, viddef.width, viddef.height, 0);
+		}
 
 		//r1: only update console during load
 		if (!cl.refresh_prepped)
@@ -1866,6 +1880,17 @@ void SCR_UpdateScreen (void)
 			}
 		}
 #endif
+		else if (opaque)
+		{
+			if (cls.state == ca_active && cl.frame.valid && !cl_paused->intvalue)
+			{
+				CL_UpdateView ();
+				cl.force_refdef = true;
+			}
+			SCR_DrawConsole ();
+			M_Draw ();
+			SCR_DrawLoading ();
+		}
 		else 
 		{
 

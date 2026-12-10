@@ -2288,7 +2288,7 @@ static void CL_AddViewWeapon (const player_state_t *ps, const player_state_t *op
 	float			gunlerp;
 
 	// allow the gun to be completely removed
-	if (!cl_gun->intvalue)
+	if (CL_JumpUIOpaque () || !cl_gun->intvalue)
 		return;
 
 	// don't draw gun if in wide angle view
@@ -2589,21 +2589,9 @@ void CL_AddLocalEnts (void);
 
 extern cvar_t *cl_lents;
 
-/*
-===============
-CL_AddEntities
-
-Emits all entities, particles, and lights to the refresh
-===============
-*/
-void CL_AddEntities (void)
+/* The sound listener also needs current interpolation while a menu hides the world. */
+void CL_UpdateView (void)
 {
-	//entity_t *currententity;
-
-	//int i;
-	if (cls.state != ca_active)
-		return;
-
 	if (cl.time > cl.frame.servertime)
 	{
 		if (cl_showclamp->intvalue)
@@ -2642,13 +2630,14 @@ void CL_AddEntities (void)
 		cl.lerpfrac = 1.0f;
 	}
 
-//	CL_AddPacketEntities (&cl.frame);
-//	CL_AddTEnts ();
-//	CL_AddParticles ();
-//	CL_AddDLights ();
-//	CL_AddLightStyles ();
-
 	CL_CalcViewValues ();
+}
+
+void CL_AddEntities (void)
+{
+	if (cls.state != ca_active)
+		return;
+	CL_UpdateView ();
 	// PMM - moved this here so the heat beam has the right values for the vieworg, and can lock the beam to the gun
 	CL_AddPacketEntities (&cl.frame);
 	if (cl_lents->intvalue)

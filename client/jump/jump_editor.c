@@ -560,11 +560,6 @@ static qboolean HUD_CanResize (void)
 	return HUD_Editable (editor.selected) && !HUD_Locked (editor.selected);
 }
 
-qboolean HUD_EditorSelected (int id)
-{
-	return editor.preview && editor.selected == id;
-}
-
 static hud_setting_t *HUD_Setting (const char *name)
 {
 	{

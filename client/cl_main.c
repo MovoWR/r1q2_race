@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "client.h"
 #include "cl_timing.h"
 #include "jump/jump.h"
+#include "jump/jump_editor.h"
 #include "jump/jump_servers.h"
 #include "../qcommon/md3_format.h"
 
@@ -4803,6 +4804,7 @@ void CL_Shutdown(void)
 	isdown = true;
 
 	CL_TranslateShutdown ();
+	HUD_EditorShutdown ();
 
 #ifdef USE_CURL
 	CL_HTTP_Cleanup (true);

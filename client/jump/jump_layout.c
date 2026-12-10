@@ -276,15 +276,6 @@ int HUD_LayoutToken (const char *layout, const char *position)
 	return -1;
 }
 
-void HUD_LayoutSetBounds (int id, vrect_t bounds)
-{
-	if (id < 0 || id >= item_count)
-		return;
-	last_bounds[id] = bounds;
-	last_width[id] = Q_rint (CL_JumpViewportWidth () * jump_screen.hud_scale);
-	last_height[id] = Q_rint (CL_JumpViewportHeight () * jump_screen.hud_scale);
-}
-
 static int HUD_SourceValue (const char *name, int fallback)
 {
 	cvar_t *var = Cvar_FindVar (name);

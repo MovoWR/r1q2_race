@@ -20,7 +20,6 @@ qboolean HUD_EditorActive (void);
 /* Physical viewport for the workbench scene; leaves the output alone when closed. */
 qboolean HUD_EditorViewport (vrect_t *viewport);
 qboolean HUD_EditorPreview (void);
-qboolean HUD_EditorSelected (int id);
 /* Focus affects preview drawing only; bounds remain available for alignment. */
 qboolean HUD_EditorShow (int id);
 int HUD_EditorNetworkMode (void);

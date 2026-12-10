@@ -1,7 +1,5 @@
 #pragma once
 
-void SH_Cmd_g (genctx_t *ctx, int argnum);
-
 void SH_Cmd_f (void);
 
 void SH_Help_f (void);

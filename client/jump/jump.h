@@ -67,6 +67,7 @@ int CL_JumpLastCommand (int acknowledged, int current, qboolean asynchronous);
 void CL_JumpUIFrame (void);
 void CL_JumpUIMenuRegister (void);
 qboolean CL_JumpUIActive (void);
+qboolean CL_JumpUIOpaque (void);
 qboolean CL_JumpUIKey (int key, qboolean down);
 qboolean CL_JumpUIChar (int key);
 void CL_JumpUIMouse (int x, int y);

@@ -150,7 +150,6 @@ qboolean HUD_LayoutMatch (const char *layout);
 int HUD_LayoutToken (const char *layout, const char *position);
 void SCR_HudEditorPrepare (void);
 /* Supply unshifted bounds in scaled HUD coordinates for the current viewport. */
-void HUD_LayoutSetBounds (int id, vrect_t bounds);
 
 void CL_JumpLayoutNativeBegin (int id);
 qboolean CL_ConsoleLayoutNativeBegin (int id);

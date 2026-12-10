@@ -236,11 +236,6 @@ void CL_JumpUISetValue (cvar_t *var, float value, int from)
 	CL_JumpUISet (var, text, from);
 }
 
-void CL_JumpUISetNumberByName (const char *name, float value)
-{
-	Cvar_SetValue (name, value);
-}
-
 uint32 CL_JumpUIRandom (uint32 bound)
 {
 	unsigned value = (unsigned)rand ();
@@ -605,6 +600,12 @@ qboolean CL_JumpUIActive (void)
 	return CL_JumpEnabled () && uis.activeMenu && cls.key_dest == key_menu;
 }
 
+/* Q2PRO draws nothing behind a menu without --transparent or an alpha background. */
+qboolean CL_JumpUIOpaque (void)
+{
+	return CL_JumpUIActive () && !uis.activeMenu->transparent;
+}
+
 qboolean CL_JumpUIKey (int key, qboolean down)
 {
 	if (!CL_JumpUIActive ())
@@ -667,7 +668,7 @@ void CL_JumpUIClear (void)
 
 void CL_JumpUIMenuRegister (void)
 {
-	static const cmdreg_t commands[] = { { "sh", CL_JumpSHCommand, NULL }, { "ui_reload", CL_JumpMenuReload, NULL }, { NULL, NULL, NULL } };
+	static const cmdreg_t commands[] = { { "sh", CL_JumpSHCommand }, { "ui_reload", CL_JumpMenuReload }, { NULL, NULL } };
 	CL_JumpUIRegisterCommands (commands);
 	CL_JumpUIRegister ();
 	CL_JumpServersInit ();
@@ -818,22 +819,6 @@ qboolean CL_JumpUIFileExists (const char *name)
 	if (file && closeHandle)
 		fclose (file);
 	return len >= 0;
-}
-
-struct image_s *CL_JumpUISkin (const char *path)
-{
-	static const char *extensions[] = { ".pcx", ".png", ".jpg", ".tga" };
-	char name[MAX_QPATH];
-	int i;
-	struct image_s *skin;
-	for (i = 0; i < (int)q_countof (extensions); i++)
-	{
-		Com_sprintf (name, sizeof (name), "%s%s", path, extensions[i]);
-		skin = re.RegisterSkin (name);
-		if (skin)
-			return skin;
-	}
-	return NULL;
 }
 
 void CL_JumpUIFrame (void)

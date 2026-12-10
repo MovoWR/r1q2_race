@@ -97,7 +97,6 @@
 #define Cmd_Register CL_JumpUIRegisterCommands
 #define Cmd_Deregister CL_JumpUIDeregisterCommands
 #define Cmd_PrintHint() ((void)0)
-#define Prompt_AddMatch(ctx, s) ((void)0)
 #define Z_LeakTest(tag) ((void)0)
 #define TAG_UI 0
 #define IN_WarpMouse(x, y) ((void)0)
@@ -105,16 +104,11 @@
 #define CL_IsJumpGame() CL_JumpEnabled()
 #define fs_game Cvar_FindVar("game")
 
-typedef struct
-{
-	int unused;
-} genctx_t;
-
+/* R1Q2 has no argument completion, so Q2PRO completers are not ported. */
 typedef struct
 {
 	const char *name;
 	void (*function) (void);
-	void (*completer) (genctx_t *, int);
 } cmdreg_t;
 
 typedef struct
@@ -137,7 +131,6 @@ typedef enum
 
 extern int cmd_optind;
 extern char *cmd_optarg, *cmd_optopt;
-void CL_JumpUISetNumberByName (const char *name, float value);
 uint32 CL_JumpUIRandom (uint32 bound);
 char **FS_JumpList (const char *directory, const char *suffix, qboolean dirs, int *count);
 char **CL_JumpUIList (const char *directory, const char *suffix, qboolean dirs, int *count);
@@ -178,7 +171,6 @@ void R_DrawChar (int x, int y, int flags, int ch, qhandle_t font);
 qboolean SCR_ParseColor (const char *text, color_t *color);
 float Q_circ_clipf (float value, float low, float high);
 float CL_JumpUIScale (cvar_t *var);
-struct image_s *CL_JumpUISkin (const char *path);
 void CL_JumpUIFrame (void);
 void CL_JumpUIRenderFrame (refdef_t *refdef);
 unsigned CL_JumpUIRegistrationSequence (void);
@@ -194,6 +186,7 @@ void CL_JumpUIRegister (void);
 void CL_JumpUIInit (void);
 void CL_JumpUIShutdown (void);
 qboolean CL_JumpUIActive (void);
+qboolean CL_JumpUIOpaque (void);
 qboolean CL_JumpUIKey (int key, qboolean down);
 qboolean CL_JumpUIChar (int key);
 void CL_JumpUIMouse (int x, int y);
@@ -237,7 +230,6 @@ void UI_StartSound (menuSound_t sound);
 qboolean UI_DoHitTest (void);
 qboolean UI_CursorInRect (const vrect_t *rect);
 void *UI_FormatColumns (int extrasize, ...);
-char *UI_GetColumn (char *s, int n);
 void UI_DrawString (int x, int y, int flags, const char *string);
 void UI_DrawChar (int x, int y, int flags, int ch);
 void UI_DrawRect8 (const vrect_t *rect, int border, int c);

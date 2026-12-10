@@ -182,11 +182,6 @@ void SH_NetMeter_Sample (unsigned ping)
 	SH_NetMeter_PushSample (cls.realtime, ping, events);
 }
 
-void SH_NetMeter_PredictionError (int len)
-{
-	// Ignored as client prediction errors are disabled
-}
-
 static int SCR_NetMeterColor (int mode, const netmeter_sample_t *sample)
 {
 	if (mode == 1)

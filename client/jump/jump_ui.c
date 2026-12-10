@@ -191,41 +191,6 @@ void UI_ForceMenuOff (void)
 		M_JumpPopMenu ();
 }
 
-/*
-=================
-UI_IsTransparent
-=================
-*/
-bool UI_IsTransparent (void)
-{
-	if (Key_GetDest () != key_menu)
-	{
-		return true;
-	}
-
-	if (!uis.activeMenu)
-	{
-		return true;
-	}
-
-	return uis.activeMenu->transparent;
-}
-
-bool UI_IsLive (void)
-{
-	if (Key_GetDest () != key_menu)
-	{
-		return false;
-	}
-
-	if (!uis.activeMenu)
-	{
-		return false;
-	}
-
-	return uis.activeMenu->live;
-}
-
 bool UI_IsMenuActive (const char *name)
 {
 	int i;
@@ -363,18 +328,6 @@ void *UI_FormatColumns (int extrasize, ...)
 	*p = 0;
 
 	return buffer;
-}
-
-char *UI_GetColumn (char *s, int n)
-{
-	int i;
-
-	for (i = 0; i < n && *s; i++)
-	{
-		s += strlen (s) + 1;
-	}
-
-	return s;
 }
 
 /*
@@ -1149,22 +1102,6 @@ void UI_CharEvent (int key)
 	Menu_UpdateShowIf (uis.activeMenu);
 }
 
-static void UI_Menu_g (genctx_t *ctx)
-{
-	menuFrameWork_t *menu;
-
-	LIST_FOR_EACH (menuFrameWork_t, menu, &ui_menus, entry)
-	Prompt_AddMatch (ctx, menu->name);
-}
-
-static void UI_PushMenu_c (genctx_t *ctx, int argnum)
-{
-	if (argnum == 1)
-	{
-		UI_Menu_g (ctx);
-	}
-}
-
 static void UI_PushMenu_f (void)
 {
 	menuFrameWork_t *menu;
@@ -1207,7 +1144,7 @@ static void UI_ApplyVideo_f (void)
 
 static const cmdreg_t c_ui[] = {
 	{ "forcemenuoff", UI_ForceMenuOff },
-	{ "pushmenu", UI_PushMenu_f, UI_PushMenu_c },
+	{ "pushmenu", UI_PushMenu_f },
 	{ "popmenu", UI_PopMenu_f },
 	{ "ui_apply_video", UI_ApplyVideo_f },
 	{ "ui_discard_video", JUI_VideoDiscardChanges },
@@ -1354,12 +1291,6 @@ static void ui_menu_focus_width_changed (cvar_t *self, char *oldValue, char *new
 	{
 		Cvar_SetByVar (self, value, FROM_CODE);
 	}
-}
-
-static void UI_MenuFocusWidth_g (genctx_t *ctx)
-{
-	Prompt_AddMatch (ctx, "full");
-	Prompt_AddMatch (ctx, "content");
 }
 
 /*
