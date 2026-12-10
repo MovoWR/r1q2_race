@@ -448,24 +448,14 @@ static SH_BarStyle SH_GetBarStyle (void)
 }
 
 static void drawRectangleOutline (float x, const float y, float w, const float h,
-	const float thickness,
-	const enum shc_ElementId element_id)
+	const enum shc_ElementId element_id, jump_snap_t snap)
 {
 	if (w < 0.0f)
 	{
 		x += w;
 		w = -w;
 	}
-	if (w <= 0.0f || h <= 0.0f || thickness <= 0.0f)
-	{
-		return;
-	}
-
-	const float t = CLAMP (thickness, 1.0f, h * 0.5f);
-	shc_drawFilledRectangle (x, y, w, t, element_id);
-	shc_drawFilledRectangle (x, y + h - t, w, t, element_id);
-	shc_drawFilledRectangle (x, y, t, h, element_id);
-	shc_drawFilledRectangle (x + w - t, y, t, h, element_id);
+	R_DrawOutlinePixels32 (x, y, w, h, getColorForElement (element_id), snap);
 }
 
 static void drawAngleMarker (const float angle, const float width, const float y, const float height,
@@ -485,10 +475,21 @@ static void drawAngleMarker (const float angle, const float width, const float y
 	{
 		float start = x + branch * period;
 		float end = start + width;
+		// A whole marker keeps its pixel width while it moves; one cut at
+		// the view seam keeps its seam edge exact instead.
+		jump_snap_t snap = JUMP_SNAP_LEFT;
 		if (!params->center)
 		{
-			start = max (start, clip_start);
-			end = min (end, clip_end);
+			if (start < clip_start)
+			{
+				start = clip_start;
+				snap = JUMP_SNAP_EDGES;
+			}
+			if (end > clip_end)
+			{
+				end = clip_end;
+				snap = JUMP_SNAP_EDGES;
+			}
 		}
 		if (end <= start)
 		{
@@ -496,11 +497,13 @@ static void drawAngleMarker (const float angle, const float width, const float y
 		}
 		if (outline)
 		{
-			drawRectangleOutline (start, y, end - start, height, 1.0f, element_id);
+			drawRectangleOutline (start, y, snap == JUMP_SNAP_EDGES ? end - start : width,
+				height, element_id, snap);
 		}
 		else
 		{
-			shc_drawFilledRectangle (start, y, end - start, height, element_id);
+			shc_drawSnappedRectangle (start, y, snap == JUMP_SNAP_EDGES ? end - start : width,
+				height, element_id, snap);
 		}
 	}
 }
@@ -578,8 +581,7 @@ static void drawAccelerationZone (const float accel_start, const float accel_end
 				upper_y,
 				gap_start - accel_start,
 				height,
-				1.0f,
-				shc_ElementId_AcceleratingAngles);
+				shc_ElementId_AcceleratingAngles, JUMP_SNAP_EDGES);
 		}
 		if (gap_end < accel_end)
 		{
@@ -588,8 +590,7 @@ static void drawAccelerationZone (const float accel_start, const float accel_end
 				upper_y,
 				accel_end - gap_end,
 				height,
-				1.0f,
-				shc_ElementId_AcceleratingAngles);
+				shc_ElementId_AcceleratingAngles, JUMP_SNAP_EDGES);
 		}
 		return;
 	}
@@ -652,27 +653,26 @@ void StrafeHelper_DrawPreview (const struct StrafeHelperParams *params,
 			optimal_y,
 			optimal_width,
 			optimal_height,
-			1.0f,
-			shc_ElementId_OptimalAngle);
+			shc_ElementId_OptimalAngle, JUMP_SNAP_LEFT);
 	}
 	else
 	{
-		shc_drawFilledRectangle (
+		shc_drawSnappedRectangle (
 			optimal_x - optimal_width / 2.0f,
 			optimal_y,
 			optimal_width,
 			optimal_height,
-			shc_ElementId_OptimalAngle);
+			shc_ElementId_OptimalAngle, JUMP_SNAP_LEFT);
 	}
 
 	if (params->center_marker)
 	{
-		shc_drawFilledRectangle (
+		shc_drawSnappedRectangle (
 			center_x - center_width / 2.0f,
 			upper_y + params->height - center_height,
 			center_width,
 			center_height,
-			shc_ElementId_CenterMarker);
+			shc_ElementId_CenterMarker, JUMP_SNAP_LEFT);
 	}
 
 	SH_EndVisualDraw (HUD_EDIT_STRAFE, params->hud_scale);

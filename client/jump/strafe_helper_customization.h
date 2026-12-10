@@ -23,7 +23,11 @@ extern "C"
 
 	uint32 getColorForElement (enum shc_ElementId element_id);
 
+	// Edges snap to whole screen pixels after every HUD scale.
 	void shc_drawFilledRectangle (float x, float y, float w, float h, enum shc_ElementId element_id);
+	// A moving marker or outline side: its pixel width stays constant.
+	void shc_drawSnappedRectangle (float x, float y, float w, float h,
+		enum shc_ElementId element_id, jump_snap_t snap);
 
 	// x/w describe the visible clipped rectangle. gradient_start/end describe the
 	// ordered, full band in the same pixel coordinates and must contain x..x+w.

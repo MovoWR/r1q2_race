@@ -120,6 +120,15 @@ typedef struct
 void R_SetClipRect (const clipRect_t *clip);
 void R_SetDrawTransform (float x, float y, float scale);
 void R_DrawFill32 (float x, float y, float w, float h, uint32 color);
+/* How R_DrawFillPixels32 puts a fill on whole screen pixels. */
+typedef enum
+{
+	JUMP_SNAP_EDGES, /* each edge to its nearest pixel: spans and shared edges */
+	JUMP_SNAP_LEFT, /* constant pixel width from the left edge: moving markers */
+	JUMP_SNAP_RIGHT /* constant pixel width from the right edge */
+} jump_snap_t;
+void R_DrawFillPixels32 (float x, float y, float w, float h, uint32 color, jump_snap_t snap);
+void R_DrawOutlinePixels32 (float x, float y, float w, float h, uint32 color, jump_snap_t snap);
 void R_BeginDrawGroup (float x, float y, qboolean hidden);
 void R_SetDrawGroupScale (float sx, float sy, float x, float y);
 qboolean R_EndDrawGroup (vrect_t *bounds);

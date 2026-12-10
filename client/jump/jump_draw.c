@@ -146,6 +146,30 @@ static void CL_JumpTransform (float *x, float *y, float *w, float *h)
 	CL_JumpTransformInternal (x, y, w, h, true);
 }
 
+/* Seconds since the previous HUD sample update, for visual smoothing only.
+ * cl_async 2 draws independently of commands, and the command interval
+ * passed on every render made smoothing faster when rendering faster than
+ * commands and slower when rendering slower. Use the sub-millisecond
+ * presentation clock between draws instead. A pause, such as a menu, is
+ * capped so the helper eases rather than lands at once. */
+static double jump_draw_sample_time;
+
+static float CL_JumpDrawFrameTime (void)
+{
+	double now, elapsed;
+	if (!CL_AsyncCommandSync ())
+	{
+		jump_draw_sample_time = 0;
+		return CL_CommandFrameTime ();
+	}
+	now = CL_PresentationTime ();
+	elapsed = jump_draw_sample_time > 0 ? (now - jump_draw_sample_time) / 1000 : 0;
+	jump_draw_sample_time = now;
+	if (!(elapsed > 0))
+		return 0;
+	return elapsed < 0.1 ? (float)elapsed : 0.1f;
+}
+
 void R_SetDrawTransform (float x, float y, float scale)
 {
 	jump_view_x = x;
@@ -249,6 +273,67 @@ void R_DrawFill32 (float x, float y, float w, float h, uint32 color)
 		return;
 	CL_JumpColorFloats (color, rgba);
 	scr_rich_presentation->Fill (x, y, w, h, rgba);
+}
+
+/* Snap after the HUD, group and view scales, so a widget that moves by
+ * fractions of a HUD unit moves one screen pixel at a time at any scale.
+ * Rounding in HUD units moved it in steps of the whole scale, and rounding
+ * the position and width separately let a span's far edge jitter. */
+static void CL_JumpPixelRectangle (float x, float y, float w, float h, uint32 color,
+	jump_snap_t snap, qboolean outline)
+{
+	float rgba[4], left, right, top, bottom;
+	const float hud_width = w, hud_height = h;
+	CL_JumpTransform (&x, &y, &w, &h);
+	if (!scr_rich_presentation || jump_draw_group.hidden ||
+		!(x > -FLT_MAX && x < FLT_MAX && y > -FLT_MAX && y < FLT_MAX &&
+		w > 0 && w < FLT_MAX && h > 0 && h < FLT_MAX))
+		return;
+	top = roundf (y);
+	bottom = roundf (y + h);
+	if (snap == JUMP_SNAP_LEFT)
+	{
+		left = roundf (x);
+		right = left + (w < 1 ? 1 : roundf (w));
+	}
+	else if (snap == JUMP_SNAP_RIGHT)
+	{
+		right = roundf (x + w);
+		left = right - (w < 1 ? 1 : roundf (w));
+	}
+	else
+	{
+		left = roundf (x);
+		right = roundf (x + w);
+	}
+	if (right <= left || bottom <= top)
+		return;
+	CL_JumpColorFloats (color, rgba);
+	if (outline)
+	{
+		const float side = max (1.0f, roundf (w / hud_width));
+		const float cap = max (1.0f, roundf (h / hud_height));
+		/* Fit the border inside the snapped bounds and blend each pixel once. */
+		if (right - left > 2 * side && bottom - top > 2 * cap)
+		{
+			scr_rich_presentation->Fill (left, top, right - left, cap, rgba);
+			scr_rich_presentation->Fill (left, bottom - cap, right - left, cap, rgba);
+			scr_rich_presentation->Fill (left, top + cap, side, bottom - top - 2 * cap, rgba);
+			scr_rich_presentation->Fill (right - side, top + cap, side, bottom - top - 2 * cap, rgba);
+			return;
+		}
+	}
+	scr_rich_presentation->Fill (left, top, right - left, bottom - top, rgba);
+}
+
+void R_DrawFillPixels32 (float x, float y, float w, float h, uint32 color, jump_snap_t snap)
+{
+	CL_JumpPixelRectangle (x, y, w, h, color, snap, false);
+}
+
+void R_DrawOutlinePixels32 (float x, float y, float w, float h, uint32 color, jump_snap_t snap)
+{
+	CL_JumpPixelRectangle (x, y, w, h, color, snap, true);
 }
 
 int SCR_DrawStringEx (float x, float y, int flags, int max_chars, const char *text, int font)
@@ -377,7 +462,7 @@ void CL_JumpDrawHUD (void)
 	R_SetScale (scale);
 	R_ClearColor ();
 	scr_rich_presentation->Begin ();
-	CL_JumpUpdateDrawSample (CL_CommandFrameTime ());
+	CL_JumpUpdateDrawSample (CL_JumpDrawFrameTime ());
 	CL_JumpNerdUpdate ();
 	params.center = cl_strafeHelperCenter->intvalue;
 	params.center_marker = cl_strafeHelperCenterMarker->intvalue;

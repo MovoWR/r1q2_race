@@ -177,12 +177,19 @@ uint32 getColorForElement (const enum shc_ElementId element_id)
 	return shc_ApplyHelperAlpha (SH_Efficiency_ApplyTint (element_id, base));
 }
 
+void shc_drawSnappedRectangle (const float x, const float y,
+	const float w, const float h,
+	enum shc_ElementId element_id, jump_snap_t snap)
+{
+	const uint32 color = getColorForElement (element_id);
+	R_DrawFillPixels32 (x, y, w, h, color, snap);
+}
+
 void shc_drawFilledRectangle (const float x, const float y,
 	const float w, const float h,
 	enum shc_ElementId element_id)
 {
-	const uint32 color = getColorForElement (element_id);
-	R_DrawFill32 (roundf (x), roundf (y), roundf (w), roundf (h), color);
+	shc_drawSnappedRectangle (x, y, w, h, element_id, JUMP_SNAP_EDGES);
 }
 
 void shc_drawGradientRectangle (float x, const float y,
@@ -209,35 +216,34 @@ void shc_drawGradientRectangle (float x, const float y,
 		w = -w;
 	}
 
-	const int ix = (int)roundf (x);
-	const int iy = (int)roundf (y);
-	const int iw = (int)roundf (w);
-	const int ih = (int)roundf (h);
-	if (iw <= 0 || ih <= 0)
+	if (h < 0.0f)
 	{
 		return;
 	}
 
 	const uint32 edge_color = getColorForElement (edge_element_id);
 	const uint32 peak_color = getColorForElement (peak_element_id);
-	const int segment_count = shc_ClampInt ((int)ceilf ((float)iw / SHC_GRADIENT_TARGET_SEGMENT_WIDTH),
-		1, min (iw, SHC_GRADIENT_MAX_SEGMENTS));
+	const int segment_count = shc_ClampInt ((int)ceilf (w / SHC_GRADIENT_TARGET_SEGMENT_WIDTH),
+		1, SHC_GRADIENT_MAX_SEGMENTS);
 	// Color follows the full band even when only one side of an angular wrap is visible.
-	const float start_x = roundf (gradient_start);
-	const float end_x = start_x + roundf (gradient_end - gradient_start);
+	const float start_x = gradient_start;
+	const float end_x = gradient_end;
 	const float clamped_peak_x = shc_ClampFloat (peak_x, start_x, end_x);
 
+	// Segments stay in HUD units and snap edge by edge in screen pixels, so
+	// neighbours share each edge exactly and the band moves a pixel at a time.
 	for (i = 0; i < segment_count; i++)
 	{
-		const int segment_x = ix + iw * i / segment_count;
-		const int segment_end_x = ix + iw * (i + 1) / segment_count;
-		const int segment_width = segment_end_x - segment_x;
-		if (segment_width <= 0)
+		const float segment_x = x + w * (float)i / (float)segment_count;
+		const float segment_end_x = i + 1 == segment_count ? x + w :
+			x + w * (float)(i + 1) / (float)segment_count;
+		const float segment_width = segment_end_x - segment_x;
+		if (segment_width <= 0.0f)
 		{
 			continue;
 		}
 
-		const float midpoint_x = (float)segment_x + (float)segment_width * 0.5f;
+		const float midpoint_x = segment_x + segment_width * 0.5f;
 		float quality;
 		if (midpoint_x <= clamped_peak_x)
 		{
@@ -250,8 +256,8 @@ void shc_drawGradientRectangle (float x, const float y,
 			quality = distance_to_peak > 0.0f ? (end_x - midpoint_x) / distance_to_peak : 1.0f;
 		}
 
-		R_DrawFill32 (segment_x, iy, segment_width, ih,
+		R_DrawFillPixels32 (segment_x, y, segment_width, h,
 			shc_LerpColor (edge_color, peak_color,
-				quality * SHC_GRADIENT_PEAK_FRACTION));
+				quality * SHC_GRADIENT_PEAK_FRACTION), JUMP_SNAP_EDGES);
 	}
 }

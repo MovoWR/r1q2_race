@@ -163,8 +163,8 @@ static void SH_Efficiency_FillRect (const float x, const float y,
 		return;
 	}
 
-	R_DrawFill32 (roundf (x), roundf (y), roundf (width), roundf (height),
-		shc_ApplyHelperAlpha (color));
+	R_DrawFillPixels32 (x, y, width, height,
+		shc_ApplyHelperAlpha (color), JUMP_SNAP_EDGES);
 }
 
 // Advances the smoothing/hold state. Returns true when a value should be
