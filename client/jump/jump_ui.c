@@ -26,6 +26,8 @@ cvar_t *ui_debug;
 cvar_t *cl_menu_cursor;
 static cvar_t *ui_open;
 static cvar_t *ui_scale;
+static cvar_t *ui_font;
+static qhandle_t ui_default_font;
 static cvar_t *ui_draw_layers;
 
 cvar_t *ui_menu_focus_width;
@@ -1154,6 +1156,20 @@ static const cmdreg_t c_ui[] = {
 	{ NULL, NULL }
 };
 
+static void ui_font_changed (cvar_t *self, char *oldValue, char *newValue)
+{
+	char name[MAX_QPATH];
+	qhandle_t font = NULL;
+
+	/* The renderer may lowercase its input. Keep the saved spelling intact. */
+	if (*self->string && strlen (self->string) < sizeof (name))
+	{
+		Q_strlcpy (name, self->string, sizeof (name));
+		font = R_RegisterFont (name);
+	}
+	uis.fontHandle = font ? font : ui_default_font;
+}
+
 static void ui_scale_changed (cvar_t *self, char *oldValue, char *newValue)
 {
 	UI_Resize ();
@@ -1387,6 +1403,10 @@ void CL_JumpUIInit (void)
 
 	// load custom menus
 	UI_LoadScript ();
+	ui_default_font = uis.fontHandle;
+	ui_font = Cvar_Get ("ui_font", "", CVAR_ARCHIVE);
+	ui_font->changed = ui_font_changed;
+	ui_font_changed (ui_font, NULL, NULL);
 
 	// load built-in menus
 	JUI_Menu_PlayerConfig ();
@@ -1416,6 +1436,7 @@ void CL_JumpUIShutdown (void)
 
 
 	ui_scale->changed = NULL;
+	ui_font->changed = NULL;
 
 	PlayerModel_Free ();
 

@@ -1857,10 +1857,6 @@ void UI_LoadScript (void)
 	{
 		Parse_File ("q2pro.menu", 0);
 	}
-	if (CL_IsJumpGame ())
-	{
-		uis.fontHandle = R_RegisterFont ("prochars");
-		if (!uis.fontHandle)
-			uis.fontHandle = R_RegisterFont ("conchars");
-	}
+	if (!uis.fontHandle)
+		uis.fontHandle = R_RegisterFont ("conchars");
 }
