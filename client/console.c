@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "jump/jump_layout.h"
 #include "ref_present.h"
 #include "con_prompt.h"
+#include <ctype.h>
 #include <time.h>
 
 console_t	con;
@@ -192,6 +193,16 @@ static qboolean Con_RemoteSetup (const char *text)
 	return false;
 }
 
+static qboolean Con_IsIfChat (const char *text)
+{
+	while (isspace ((unsigned char)*text))
+		text++;
+	if (*text == '"')
+		return !Q_strncasecmp (text, "\"if\"", 4);
+	return !Q_strncasecmp (text, "if", 2) &&
+		(!text[2] || isspace ((unsigned char)text[2]) || text[2] == ';');
+}
+
 static void Con_Action (void)
 {
 	char text[MAXCMDLINE];
@@ -216,7 +227,9 @@ static void Con_Action (void)
 	slash = *text == '/' || *text == '\\';
 	if (console_remote)
 		CL_SendConsoleRcon (&console_remote_address, console_remote_password, text + slash);
-	else if (!slash && cls.state == ca_active && (con_auto_chat->intvalue == 1 || con_auto_chat->intvalue == 2))
+	else if (!slash && cls.state == ca_active &&
+		(con_auto_chat->intvalue == 1 || con_auto_chat->intvalue == 2 ||
+		 (!cl.attractloop && Con_IsIfChat (text))))
 		CL_SendConsoleChat (con_auto_chat->intvalue == 2 ? "say_team" : "say", text);
 	else
 	{
