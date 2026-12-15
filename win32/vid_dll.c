@@ -30,6 +30,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../client/ref_present.h"
 #include "../client/ref_display.h"
 #include "winquake.h"
+#include <ctype.h>
+#include <mmsystem.h>
 #include "../client/vid_config.h"
 //#include "zmouse.h"
 
@@ -239,7 +241,7 @@ const byte		dinputkeymap[256] =
 	0,			0,			0,			0,			K_PAUSE,	0,			K_HOME,		K_UPARROW,	//200
 	K_PGUP,		0,			K_LEFTARROW,0,			K_RIGHTARROW,0,			K_END,		K_DOWNARROW,//208
 	K_PGDN,		K_INS,		K_DEL,		0,			0,			0,			0,			0,			//216
-	0,			0,			0,			0,			0,			0,			0,			0,			//224
+	0,			0,			K_LWINKEY,	K_RWINKEY,	K_APP,		0,			0,			0,			//224
 	0,			0,			0,			0,			0,			0,			0,			0,			//232
 	0,			0,			0,			0,			0,			0,			0,			0,			//240
 	0,			0,			0,			0,			0,			0,			0,			0,			//248
@@ -312,10 +314,172 @@ int MapKey (int key)
 
 extern cvar_t *s_focusfree;
 
+static HHOOK g_hKeyboardHook;
+static cvar_t *win_disablewinkey, *win_boundkeys;
+static qboolean keyboard_focus, keyboard_hook_requested;
+static unsigned captured_keys;
+extern int keydown[256];
+
+static const struct
+{
+	DWORD vk;
+	int key;
+	int mode;
+} bound_keys[] = {
+	{ VK_CAPITAL, K_CAPSLOCK, 1 },
+	{ VK_NUMLOCK, K_NUMLOCK, 1 },
+	{ VK_SCROLL, K_SCROLLLOCK, 1 },
+	{ VK_LWIN, K_LWINKEY, 2 },
+	{ VK_RWIN, K_RWINKEY, 2 },
+	{ VK_APPS, K_APP, 2 },
+	{ VK_SNAPSHOT, K_PRTSCR, 2 }
+};
+
+#define NUM_BOUND_KEYS (sizeof (bound_keys) / sizeof (bound_keys[0]))
+
+static qboolean VID_HasKeyboardFocus (void)
+{
+	return keyboard_focus && ActiveApp && cl_hwnd && GetForegroundWindow () == cl_hwnd &&
+		GetFocus () == cl_hwnd && !IsIconic (cl_hwnd);
+}
+
+static qboolean VID_CaptureKey (unsigned i)
+{
+	int key = bound_keys[i].key;
+	int mode = win_boundkeys->intvalue;
+
+	/* A press delivered before capture was enabled still needs its normal key-up. */
+	if (keydown[key])
+		return false;
+	if (win_disablewinkey->intvalue && (key == K_LWINKEY || key == K_RWINKEY))
+		return true;
+	return mode >= bound_keys[i].mode && mode <= 2 && keybindings[key] && *keybindings[key];
+}
+
+/* DirectInput may also report a key already delivered by the hook. */
+qboolean VID_KeyboardHookOwnsKey (int key)
+{
+	unsigned i;
+
+	if (g_hKeyboardHook)
+		for (i = 0; i < NUM_BOUND_KEYS; i++)
+			if (key == bound_keys[i].key)
+				return (captured_keys & (1u << i)) || VID_CaptureKey (i);
+	return false;
+}
+
+static LRESULT CALLBACK LowLevelKeyboardProc (int code, WPARAM message, LPARAM param)
+{
+	const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)param;
+	qboolean down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+	unsigned i;
+
+	if (code != HC_ACTION || !g_hKeyboardHook || (event->flags & LLKHF_INJECTED) ||
+		(!down && message != WM_KEYUP && message != WM_SYSKEYUP))
+		goto ignore;
+
+	for (i = 0; i < NUM_BOUND_KEYS; i++)
+	{
+		int key = bound_keys[i].key;
+		unsigned bit = 1u << i;
+
+		if (event->vkCode != bound_keys[i].vk)
+			continue;
+		if (!VID_HasKeyboardFocus ())
+			goto ignore;
+
+		/* Keep ownership through key-up, even after a rebind or mode change. */
+		if (captured_keys & bit)
+		{
+			if (!down)
+			{
+				captured_keys &= ~bit;
+				if (keydown[key])
+					Key_Event (key, false, timeGetTime ());
+			}
+			return 1;
+		}
+		if (!down || !VID_CaptureKey (i))
+			goto ignore;
+
+		/* Leave Alt+Shift accessibility shortcuts to Windows. */
+		if ((key == K_NUMLOCK || key == K_PRTSCR) && (event->flags & LLKHF_ALTDOWN) &&
+			(GetAsyncKeyState (VK_SHIFT) & 0x8000))
+			goto ignore;
+
+		captured_keys |= bit;
+		/* Use the same time base as sys_frame_time in Sys_SendKeyEvents. */
+		Key_Event (key, true, timeGetTime ());
+		return 1;
+	}
+
+ignore:
+	return CallNextHookEx (NULL, code, message, param);
+}
+
+void VID_UpdateKeyboardHook (void)
+{
+	qboolean wanted = false;
+	unsigned i;
+
+	if (win_boundkeys && keyboard_focus)
+	{
+		wanted = captured_keys != 0;
+		for (i = 0; !wanted && i < NUM_BOUND_KEYS; i++)
+			wanted = VID_CaptureKey (i);
+		wanted = wanted && VID_HasKeyboardFocus ();
+	}
+
+	/* Do not retry a failed hook on every input frame. */
+	if (wanted == keyboard_hook_requested)
+		return;
+	keyboard_hook_requested = wanted;
+	if (wanted)
+	{
+		g_hKeyboardHook = SetWindowsHookEx (WH_KEYBOARD_LL, LowLevelKeyboardProc, global_hInstance, 0);
+		if (!g_hKeyboardHook)
+		{
+			Com_Printf ("Unable to capture bound keys (Windows error %lu).\n", LOG_CLIENT, GetLastError ());
+			if (win_disablewinkey->intvalue)
+				Cvar_Set ("win_disablewinkey", "0");
+		}
+	}
+	else if (g_hKeyboardHook)
+	{
+		UnhookWindowsHookEx (g_hKeyboardHook);
+		g_hKeyboardHook = NULL;
+		for (i = 0; i < NUM_BOUND_KEYS; i++)
+		{
+			int key = bound_keys[i].key;
+			if ((captured_keys & (1u << i)) && keydown[key])
+				Key_Event (key, false, timeGetTime ());
+		}
+		captured_keys = 0;
+	}
+}
+
+static void VID_KeyboardFocus (qboolean focused)
+{
+	keyboard_focus = focused;
+	VID_UpdateKeyboardHook ();
+}
+
+static int VID_MessageKey (WPARAM vk, LPARAM scan)
+{
+	unsigned i;
+
+	for (i = 0; i < NUM_BOUND_KEYS; i++)
+		if (vk == bound_keys[i].vk)
+			return bound_keys[i].key;
+	return MapKey ((int)scan);
+}
+
 void AppActivate(BOOL fActive, BOOL minimize)
 {
 	Minimized = (qboolean)minimize;
 
+	if (!fActive || minimize)
+		VID_KeyboardFocus (false);
 	Key_ClearStates();
 
 	// we don't want to act like we're active if we're minimized
@@ -490,8 +654,14 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 	case WM_DESTROY:
 		// let sound and input know about this?
+		VID_KeyboardFocus (false);
 		cl_hwnd = NULL;
         return DefWindowProc (hWnd, uMsg, wParam, lParam);
+
+	case WM_SETFOCUS:
+	case WM_KILLFOCUS:
+		VID_KeyboardFocus (uMsg == WM_SETFOCUS);
+		return DefWindowProc (hWnd, uMsg, wParam, lParam);
 
 	case WM_ACTIVATE:
 		{
@@ -606,6 +776,11 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
         return DefWindowProc (hWnd, uMsg, wParam, lParam);
 
 	case WM_CHAR:
+		/* Console typing already uses the engine's Shift state. */
+		if (((wParam >= 'A' && wParam <= 'Z') || (wParam >= 'a' && wParam <= 'z')) &&
+			VID_KeyboardHookOwnsKey (K_CAPSLOCK) && VID_HasKeyboardFocus () &&
+			(GetKeyState (VK_CAPITAL) & 1) && !keydown[K_CTRL] && !keydown[K_ALT])
+			wParam = (GetKeyState (VK_SHIFT) & 0x8000) ? toupper ((int)wParam) : tolower ((int)wParam);
 		if (CL_JumpUIChar ((int)wParam))
 			return 0;
 		break;
@@ -626,21 +801,21 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			return 0;
 		}
 		if (!g_pKeyboard)
-			Key_Event( MapKey( (int)lParam ), true, sys_msg_time);
+			Key_Event (VID_MessageKey (wParam, lParam), true, sys_msg_time);
 		return 0;
 	case WM_KEYDOWN:
 		if (!g_pKeyboard)
-			Key_Event( MapKey( (int)lParam ), true, sys_msg_time);
+			Key_Event (VID_MessageKey (wParam, lParam), true, sys_msg_time);
 		break;
 
 	case WM_SYSKEYUP:
 		if (!g_pKeyboard)
-			Key_Event( MapKey( (int)lParam ), false, sys_msg_time);
+			Key_Event (VID_MessageKey (wParam, lParam), false, sys_msg_time);
 		return 0;
 
 	case WM_KEYUP:
 		if (!g_pKeyboard)
-			Key_Event( MapKey( (int)lParam ), false, sys_msg_time);
+			Key_Event (VID_MessageKey (wParam, lParam), false, sys_msg_time);
 		break;
 
 #ifdef CD_AUDIO
@@ -978,6 +1153,8 @@ qboolean VID_LoadRefresh( char *name, char *errstr )
 
 	if ( reflib_active )
 	{
+		/* WM_KILLFOCUS is ignored while the old renderer is closing. */
+		VID_KeyboardFocus (false);
 		closing_reflib = true;
 		Com_DPrintf ("closing old reflib.\n");
 		CL_JumpDisplayClose ();
@@ -1286,83 +1463,6 @@ void VID_XY_Modified (cvar_t *cvar, char *old, char *newv)
 	vid_ypos->modified = false;
 }
 
-HHOOK		g_hKeyboardHook;
-
-cvar_t		*win_disablewinkey;
-
-//FIXME: Nt4+ only :E
-LRESULT CALLBACK LowLevelKeyboardProc( int nCode, WPARAM wParam, LPARAM lParam )
-{
-	KBDLLHOOKSTRUCT* p = (KBDLLHOOKSTRUCT*)lParam;
-	qboolean bEatKeystroke;
-	qboolean down;
-
-    if (nCode < 0 || nCode != HC_ACTION )  // do not process message 
-        return CallNextHookEx( g_hKeyboardHook, nCode, wParam, lParam); 
- 
-	bEatKeystroke = false;
-	down = false;
-    
-    switch (wParam) 
-    {
-        case WM_KEYDOWN:
-			down = true;
-        case WM_KEYUP:    
-        {
-            bEatKeystroke = (ActiveApp && ((p->vkCode == VK_LWIN) || (p->vkCode == VK_RWIN)));
-            break;
-        }
-    }
- 
-    if( bEatKeystroke )
-	{
-		int	key;
-
-		if (p->vkCode == VK_LWIN)
-			key = K_LWINKEY;
-		else
-			key = K_RWINKEY;
-
-		Key_Event (key, down, ((KBDLLHOOKSTRUCT *)lParam)->time);
-        return 1;
-	}
-    else
-	{
-        return CallNextHookEx( g_hKeyboardHook, nCode, wParam, lParam );
-	}
-}
-
-void _winkey_changed (cvar_t *cvar, char *old, char *newv)
-{
-	if (!os_winxp && cvar->intvalue)
-	{
-		Com_Printf ("win_disablewinkey requires Windows 2000 or higher.\n", LOG_CLIENT);
-		Cvar_Set ("win_disablewinkey", "0");
-		return;
-	}
-
-	if (!g_hKeyboardHook && cvar->intvalue)
-	{
-#define WH_KEYBOARD_LL 13
-		g_hKeyboardHook = SetWindowsHookEx( WH_KEYBOARD_LL,  LowLevelKeyboardProc, GetModuleHandle(NULL), 0 );
-		if (!g_hKeyboardHook)
-		{
-			Com_Printf ("Unable to install KeyboardHook for some reason :(\n", LOG_CLIENT);
-			Cvar_Set ("win_disablewinkey", "0");
-		}
-		else
-		{
-			Com_Printf ("KeyboardHook installed - Windows key disabled.\n", LOG_CLIENT);
-		}
-	}
-	else if (g_hKeyboardHook && !cvar->intvalue)
-	{
-		Com_Printf ("KeyboardHook removed - Windows key enabled.\n", LOG_CLIENT);
-		UnhookWindowsHookEx (g_hKeyboardHook);
-		g_hKeyboardHook = NULL;
-	}
-}
-
 static void VID_EnableDpiAwareness (void)
 {
 	HMODULE user32 = GetModuleHandle ("user32.dll");
@@ -1406,6 +1506,7 @@ void VID_Init (void)
 	vid_quietload = Cvar_Get ("vid_quietload", "1", 0);
 	win_noalttab = Cvar_Get( "win_noalttab", "0", CVAR_ARCHIVE );
 	win_disablewinkey = Cvar_Get ("win_disablewinkey", "0", 0);
+	win_boundkeys = Cvar_Get ("win_boundkeys", "1", CVAR_ARCHIVE);
 	//win_nopriority = Cvar_Get ("win_nopriority", "0", CVAR_ARCHIVE);
 
 	/* Add some console commands that we want to handle */
@@ -1451,8 +1552,7 @@ void VID_Init (void)
 	//vid_ref->changed (NULL, NULL, NULL);
 	VID_ReloadRefresh ();
 
-	win_disablewinkey->changed = _winkey_changed;
-	_winkey_changed (win_disablewinkey, win_disablewinkey->string, win_disablewinkey->string);
+	VID_UpdateKeyboardHook ();
 
 	//FIXME: combine multi line changes into a single reload of refresh dll
 }
@@ -1464,17 +1564,12 @@ VID_Shutdown
 */
 void VID_Shutdown (void)
 {
+	VID_KeyboardFocus (false);
 	if ( reflib_active )
 	{
 		CL_JumpDisplayClose ();
 		re.Shutdown ();
 		VID_FreeReflib ();
-	}
-
-	if (g_hKeyboardHook)
-	{
-		UnhookWindowsHookEx (g_hKeyboardHook);
-		g_hKeyboardHook = NULL;
 	}
 }
 

@@ -502,7 +502,9 @@ void IN_ReadKeyboard (void)
         // plus a 'D' - meaning the key was pressed 
         //   or a 'U' - meaning the key was released
 		//Com_Printf ("scancode: %d\n", LOG_GENERAL, didod[i].dwOfs);
-		Key_Event ( dinputkeymap[didod[i].dwOfs], (didod[i].dwData & 0x80) ? true : false, didod[i].dwTimeStamp);
+		int key = dinputkeymap[didod[i].dwOfs];
+		if (!VID_KeyboardHookOwnsKey (key))
+			Key_Event (key, (didod[i].dwData & 0x80) ? true : false, didod[i].dwTimeStamp);
     }
 }
 

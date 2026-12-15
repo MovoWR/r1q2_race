@@ -688,6 +688,22 @@ char *Key_KeynumToString (int keynum)
 }
 
 
+static void Key_ReleaseBinding (int key, uint32 time)
+{
+	char cmd[MAX_STRING_CHARS];
+	const char *binding;
+
+	if (!buttondown[key])
+		return;
+	buttondown[key] = false;
+	binding = keybindings[key];
+	if (binding && binding[0] == '+')
+	{
+		Com_sprintf (cmd, sizeof (cmd), "-%s %i %u\n", binding + 1, key, time);
+		Cbuf_AddText (cmd);
+	}
+}
+
 /*
 ===================
 Key_SetBinding
@@ -695,25 +711,20 @@ Key_SetBinding
 */
 void Key_SetBinding (int keynum, char *binding)
 {
-	char	*newKey;
-			
-	if (keynum == -1)
+	extern uint32 sys_frame_time;
+	char *newKey;
+
+	if (keynum < 0 || keynum >= 256)
+		return;
+	if (keybindings[keynum] && !strcmp (binding, keybindings[keynum]))
 		return;
 
-// free old bindings
-	if (keybindings[keynum])
-	{
-		Z_Free (keybindings[keynum]);
-		keybindings[keynum] = NULL;
-	}
-			
-// allocate memory for new binding
-	//l = strlen (binding);	
-	//newKey = Z_TagMalloc (l+1, TAGMALLOC_CLIENT_KEYBIND);
-	//strcpy (newKey, binding);
-	//newKey[l] = 0;
+	/* Release the old action once, before replacing its binding. */
 	newKey = CopyString (binding, TAGMALLOC_CLIENT_KEYBIND);
-	keybindings[keynum] = newKey;	
+	Key_ReleaseBinding (keynum, sys_frame_time);
+	if (keybindings[keynum])
+		Z_Free (keybindings[keynum]);
+	keybindings[keynum] = newKey;
 }
 
 /*
@@ -1047,11 +1058,10 @@ void Key_Event (int key, qboolean down, uint32 time)
 		shift_down = down;
 
 	// console key is hardcoded, so the user can never unbind it
-	if ((key == '`' || key == '~') && !shift_down)
+	if ((key == '`' || key == '~') && !shift_down && !keydown[key])
 	{
-		if (!down)
-			return;
-		Con_ToggleConsole_f ();
+		if (down && key_repeats[key] == 1)
+			Con_ToggleConsole_f ();
 		return;
 	}
 
@@ -1098,7 +1108,6 @@ void Key_Event (int key, qboolean down, uint32 time)
 		key_lastrepeat[key] = curtime + key_repeatdelay;
 
 	// track if any key is down for BUTTON_ANY
-	keydown[key] = down;
 	if (down)
 	{
 		if (key_repeats[key] == 1)
@@ -1108,10 +1117,14 @@ void Key_Event (int key, qboolean down, uint32 time)
 	{
 		key_lastrepeat[key] = 0;
 
-		anykeydown--;
-		if (anykeydown < 0)
-			anykeydown = 0;
+		if (keydown[key] && anykeydown > 0)
+			anykeydown--;
 	}
+	keydown[key] = down;
+
+	/* A menu can consume the release of an action started in game. */
+	if (!down)
+		Key_ReleaseBinding (key, time);
 
 	if (CL_JumpUIKey (key, down))
 		return;
@@ -1119,37 +1132,8 @@ void Key_Event (int key, qboolean down, uint32 time)
 	if (Key_JumpMenuEvent (key, down))
 		return;
 
-	//
-	// key up events only generate commands if the game key binding is
-	// a button command (leading + sign).  These will occur even in console mode,
-	// to keep the character from continuing an action started before a console
-	// switch.  Button commands include the kenum as a parameter, so multiple
-	// downs can be matched with ups
-	//
 	if (!down)
-	{
-		//r1ch: only generate -events if key was down (prevents -binds in menu / messagemode)
-		if (buttondown[key])
-		{
-			kb = keybindings[key];
-			if (kb && kb[0] == '+')
-			{
-				Com_sprintf (cmd, sizeof(cmd), "-%s %i %u\n", kb+1, key, time);
-				Cbuf_AddText (cmd);
-			}
-			if (keyshift[key] != key)
-			{
-				kb = keybindings[keyshift[key]];
-				if (kb && kb[0] == '+')
-				{
-					Com_sprintf (cmd, sizeof(cmd), "-%s %i %u\n", kb+1, key, time);
-					Cbuf_AddText (cmd);
-				}
-			}
-			buttondown[key] = false;
-		}
 		return;
-	}
 
 //
 // if not a consolekey, send to the interpreter no matter what mode is
@@ -1164,7 +1148,7 @@ void Key_Event (int key, qboolean down, uint32 time)
 			if (kb[0] == '+')
 			{	
 				// button commands add keynum and time as a parm
-				if (cls.key_dest != key_game) //r1: don't run buttons in console
+				if (cls.key_dest != key_game || key_repeats[key] != 1)
 					return;
 				Com_sprintf (cmd, sizeof(cmd), "%s %i %u\n", kb, key, time);
 				Cbuf_AddText (cmd);

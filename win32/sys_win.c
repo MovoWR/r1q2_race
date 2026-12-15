@@ -1005,6 +1005,7 @@ Send Key_Event calls
 #ifndef DEDICATED_ONLY
 void Sys_SendKeyEvents (void)
 {
+	VID_UpdateKeyboardHook ();
 	if (g_pKeyboard)
 	{
 		IN_ReadKeyboard ();

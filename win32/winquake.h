@@ -46,6 +46,8 @@ extern const byte		dinputkeymap[256];
 void IN_ReadImmediateData (usercmd_t *cmd);
 void IN_ReadBufferedData( usercmd_t *cmd );
 void IN_ReadKeyboard (void);
+void VID_UpdateKeyboardHook (void);
+qboolean VID_KeyboardHookOwnsKey (int key);
 
 void IN_Activate (qboolean active);
 void IN_MouseEvent (int mstate);
