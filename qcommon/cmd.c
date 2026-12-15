@@ -358,7 +358,7 @@ void Cbuf_AddEarlyCommands (qboolean clear)
 	for (i=0 ; i<COM_Argc() ; i++)
 	{
 		s = COM_Argv(i);
-		if (strcmp (s, "+set"))
+		if (Q_stricmp (s, "+set"))
 			continue;
 		Cbuf_AddText (va("set %s %s\n", COM_Argv(i+1), COM_Argv(i+2)));
 		if (clear)
@@ -604,6 +604,32 @@ void Cmd_Aliaslist_f (void)
 	Z_Free (sortedList);
 }
 
+/* The Win64 Q_stricmp fallback only reports equality. Trees need ordering. */
+int EXPORT Cmd_CompareNames (const void *left, const void *right)
+{
+#ifdef _WIN32
+	return _stricmp (left, right);
+#else
+	return strcasecmp (left, right);
+#endif
+}
+
+/* Preserve case-distinct aliases in old configs. The list is newest first,
+ * so a non-exact spelling selects the earliest definition. */
+cmdalias_t *Cmd_FindAlias (const char *name)
+{
+	cmdalias_t *a, *match = NULL;
+
+	for (a = cmd_alias; a; a = a->next)
+	{
+		if (!strcmp (a->name, name))
+			return a;
+		if (!Q_stricmp (a->name, name))
+			match = a;
+	}
+	return match;
+}
+
 /*
 ===============
 Cmd_Alias_f
@@ -632,33 +658,21 @@ void Cmd_Alias_f (void)
 		return;
 	}
 
-	// if the alias already exists, reuse it
-	/*for (a = cmd_alias ; a ; a=a->next)
+	a = Cmd_FindAlias (s);
+	if (!a || strcmp (a->name, s))
 	{
-		if (!strcmp(s, a->name))
-		{
-			Z_Free (a->value);
-			break;
-		}
-	}*/
-
-	data = rbfind (s, aliastree);
-	if (data)
-		a = *(cmdalias_t **)data;
-	else
-		a = NULL;
-
-
-	if (!a)
-	{
+		qboolean first = !a;
 		a = Z_TagMalloc (sizeof(cmdalias_t), TAGMALLOC_ALIAS);
 		a->next = cmd_alias;
 		cmd_alias = a;
 
 		strcpy (a->name, s);
 
-		data = rbsearch (a->name, aliastree);
-		*data = a;
+		if (first)
+		{
+			data = rbsearch (a->name, aliastree);
+			*data = a;
+		}
 	}
 	else
 	{
@@ -1235,7 +1249,7 @@ void	EXPORT Cmd_RemoveCommand (const char *cmd_name)
 			return;
 		}
 
-		if (!strcmp (cmd_name, cmd->name))
+		if (!Q_stricmp (cmd_name, cmd->name))
 		{
 			rbdelete (cmd->name, cmdtree);
 
@@ -1285,49 +1299,53 @@ const char *Cmd_CompleteCommandOld (const char *partial)
 		
 // check for exact match
 	for (cmd=cmd_functions ; cmd ; cmd=cmd->next)
-		if (!strcmp (partial,cmd->name))
+		if (!Q_stricmp (partial, cmd->name))
 			return cmd->name;
-	for (a=cmd_alias ; a ; a=a->next)
-		if (!strcmp (partial, a->name))
-			return a->name;
+	a = Cmd_FindAlias (partial);
+	if (a)
+		return a->name;
 
 // check for partial match
 	for (cmd=cmd_functions ; cmd ; cmd=cmd->next)
-		if (!strncmp (partial,cmd->name, len)) {
+		if (!Q_strncasecmp (partial, cmd->name, len)) {
 			return cmd->name;
 		}
 	for (a=cmd_alias ; a ; a=a->next)
-		if (!strncmp (partial, a->name, len))
+		if (!Q_strncasecmp (partial, a->name, len))
 			return a->name;
 
 	return NULL;
 }
 
-// JPG 1.05 - completely rewrote this; includes aliases
+static void Cmd_ConsiderCompletion (const char *name, const char *partial, const char **best, const char **least)
+{
+	if (!*least || Cmd_CompareNames (name, *least) < 0)
+		*least = name;
+	if (Cmd_CompareNames (name, partial) >= 0 && (!*best || Cmd_CompareNames (name, *best) < 0))
+		*best = name;
+}
+
 const char *Cmd_CompleteCommand (const char *partial)
 {
 	cmd_function_t	*cmd;
-	const char *best = "~";
-	const char *least = "~";
-	cmdalias_t *alias;
+	cmdalias_t		*alias;
+	cvar_t			*var;
+	const char		*best = NULL, *least = NULL;
 
 	for (cmd = cmd_functions ; cmd ; cmd = cmd->next)
 	{
-		if (strcmp(cmd->name, partial) >= 0 && strcmp(best, cmd->name) > 0)
-			best = cmd->name;
-		if (strcmp(cmd->name, least) < 0)
-			least = cmd->name;
+		if (!Cmd_CompareNames (cmd->name, partial))
+			return cmd->name;
+		Cmd_ConsiderCompletion (cmd->name, partial, &best, &least);
 	}
+	alias = Cmd_FindAlias (partial);
+	if (alias)
+		return alias->name;
 	for (alias = cmd_alias ; alias ; alias = alias->next)
-	{
-		if (strcmp(alias->name, partial) >= 0 && strcmp(best, alias->name) > 0)
-			best = alias->name;
-		if (strcmp(alias->name, least) < 0)
-			least = alias->name;
-	}
-	if (best[0] == '~')
-		return least;
-	return best;
+		Cmd_ConsiderCompletion (alias->name, partial, &best, &least);
+	for (var = cvar_vars ; var ; var = var->next)
+		Cmd_ConsiderCompletion (var->name, partial, &best, &least);
+	return best ? best : least;
 }
 
 /*
@@ -1458,6 +1476,9 @@ void	Cmd_ExecuteString (char *text)
 	if (data)
 	{
 		cmd = *(cmd_function_t **)data;
+		/* Shared handlers and forwarded commands use the registered spelling. */
+		if (strcmp (cmd_argv[0], cmd->name))
+			memcpy (cmd_argv[0], cmd->name, strlen (cmd->name));
 		if (!cmd->function)
 		{	// forward to server command
 			//Cmd_ExecuteString (va("cmd %s", text));
@@ -1482,6 +1503,8 @@ void	Cmd_ExecuteString (char *text)
 		char expanded[MAX_STRING_CHARS];
 
 		a = *(cmdalias_t **)data;
+		if (strcmp (a->name, cmd_argv[0]))
+			a = Cmd_FindAlias (cmd_argv[0]);
 		if (++alias_count == ALIAS_LOOP_COUNT)
 		{
 			Com_Printf ("ALIAS_LOOP_COUNT\n", LOG_GENERAL);
@@ -1690,8 +1713,8 @@ Cmd_Init
 */
 void Cmd_Init (void)
 {
-	cmdtree = rbinit ((int (EXPORT *)(const void *, const void *))strcmp, 0);
-	aliastree = rbinit ((int (EXPORT *)(const void *, const void *))strcmp, 0);
+	cmdtree = rbinit (Cmd_CompareNames, 0);
+	aliastree = rbinit (Cmd_CompareNames, 0);
 //
 // register our commands
 //

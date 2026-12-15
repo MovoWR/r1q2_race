@@ -249,13 +249,24 @@ typedef struct
 static void Con_AddMatch (con_matches_t *ctx, const char *text, int kind)
 {
 	int i;
-	size_t length = strlen (text);
+	size_t length = strlen (text), prefix = strlen (ctx->partial);
 	if (!length || strchr (text, '"') || strchr (text, '\n') || strchr (text, '\r') ||
-		Q_strncasecmp (text, ctx->partial, (int)strlen (ctx->partial)) || ctx->count == CON_MAX_MATCHES)
+		Q_strncasecmp (text, ctx->partial, (int)prefix) || ctx->count == CON_MAX_MATCHES)
 		return;
 	for (i = 0; i < ctx->count; i++)
 		if (!Q_stricmp (ctx->matches[i].text, text))
+		{
+			/* Prefer the typed case. Aliases arrive newest first, so the
+			 * older definition wins ties, as in Cmd_FindAlias. */
+			if (kind == ctx->matches[i].kind && (kind == 4 || kind == 8))
+			{
+				int old_match = !strncmp (ctx->matches[i].text, ctx->partial, prefix);
+				int new_match = !strncmp (text, ctx->partial, prefix);
+				if (new_match > old_match || (kind == 4 && new_match == old_match))
+					memcpy (ctx->matches[i].text, text, length + 1);
+			}
 			return;
+		}
 	ctx->matches[ctx->count].text = malloc (length + 1);
 	if (!ctx->matches[ctx->count].text)
 		return;
@@ -268,15 +279,30 @@ static void Con_Names (con_matches_t *ctx, int types)
 	cmd_function_t *cmd;
 	cmdalias_t *alias;
 	cvar_t *var;
+	/* Keep the same precedence as Cmd_ExecuteString. */
 	if (types & 1)
 		for (cmd = cmd_functions; cmd; cmd = cmd->next)
 			Con_AddMatch (ctx, cmd->name, 1);
-	if (types & 2)
-		for (var = cvar_vars; var; var = var->next)
-			Con_AddMatch (ctx, var->name, 2);
 	if (types & 4)
 		for (alias = cmd_alias; alias; alias = alias->next)
 			Con_AddMatch (ctx, alias->name, 4);
+	if (types & 2)
+		for (var = cvar_vars; var; var = var->next)
+			Con_AddMatch (ctx, var->name, 2);
+}
+
+static void Con_CvarValues (con_matches_t *ctx, const char *name)
+{
+	cvar_t *var = Cvar_FindVar (name);
+	const char *value;
+
+	if (!var)
+		return;
+	value = Cvar_DefaultString (var);
+	/* A complete value may be case-sensitive, e.g. a name or file path. */
+	Con_AddMatch (ctx, Q_stricmp (var->string, ctx->partial) ? var->string : ctx->partial, 8);
+	if (value)
+		Con_AddMatch (ctx, Q_stricmp (value, ctx->partial) ? value : ctx->partial, 8);
 }
 
 static void Con_FileMatches (con_matches_t *ctx, const char *directory, const char *suffix, qboolean strip)
@@ -313,7 +339,7 @@ static void Con_FileMatches (con_matches_t *ctx, const char *directory, const ch
 
 static int Con_MatchCompare (const void *a, const void *b)
 {
-	return Q_stricmp (((const con_match_t *)a)->text, ((const con_match_t *)b)->text);
+	return Cmd_CompareNames (((const con_match_t *)a)->text, ((const con_match_t *)b)->text);
 }
 
 static void Con_ShowMatches (con_matches_t *ctx, int width, int mode)
@@ -364,6 +390,7 @@ void Con_PromptComplete (con_prompt_t *prompt, int width)
 {
 	con_matches_t ctx;
 	char command[MAXCMDLINE], partial[MAXCMDLINE], result[MAXCMDLINE], replacement[MAXCMDLINE];
+	char variable[MAXCMDLINE];
 	char *text = prompt->field.text;
 	int pos = prompt->field.cursor, length = (int)strlen (text), begin = 0, end, arg = 0, i, token, quoted = 0;
 	int threshold, mode, prefix, common;
@@ -403,10 +430,10 @@ void Con_PromptComplete (con_prompt_t *prompt, int width)
 		end = i;
 		if (pos <= end || !text[i])
 			break;
-		if (!arg)
+		if (arg < 2)
 		{
 			prefix = text[token] == '"';
-			Com_sprintf (command, sizeof (command), "%.*s", end - token - prefix - (prefix && text[end - 1] == '"'), text + token + prefix);
+			Com_sprintf (arg ? variable : command, MAXCMDLINE, "%.*s", end - token - prefix - (prefix && text[end - 1] == '"'), text + token + prefix);
 		}
 		arg++;
 		i++;
@@ -420,7 +447,15 @@ void Con_PromptComplete (con_prompt_t *prompt, int width)
 		return;
 	if (!arg)
 		Con_Names (&ctx, 7);
-	else if (!Q_stricmp (command, "set") || !Q_stricmp (command, "seta") || !Q_stricmp (command, "toggle") || !Q_stricmp (command, "reset") || !Q_stricmp (command, "cvarhelp"))
+	else if (!Q_stricmp (command, "set") || !Q_stricmp (command, "seta") ||
+		!Q_stricmp (command, "setu") || !Q_stricmp (command, "sets"))
+	{
+		if (arg == 1)
+			Con_Names (&ctx, 2);
+		else if (arg == 2)
+			Con_CvarValues (&ctx, variable);
+	}
+	else if (!Q_stricmp (command, "toggle") || !Q_stricmp (command, "reset") || !Q_stricmp (command, "cvarhelp"))
 	{
 		if (arg == 1)
 			Con_Names (&ctx, 2);
@@ -456,16 +491,7 @@ void Con_PromptComplete (con_prompt_t *prompt, int width)
 		Con_FileMatches (&ctx, "env", "rt.pcx", true);
 	}
 	else if (arg == 1)
-	{
-		cvar_t *var = Cvar_FindVar (command);
-		if (var)
-		{
-			const char *value = Cvar_DefaultString (var);
-			Con_AddMatch (&ctx, var->string, 8);
-			if (value)
-				Con_AddMatch (&ctx, value, 8);
-		}
-	}
+		Con_CvarValues (&ctx, command);
 	if (!ctx.count)
 	{
 		prompt->too_many = false;

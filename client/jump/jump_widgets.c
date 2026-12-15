@@ -373,7 +373,7 @@ static void CL_JumpUndraw_f (void)
 static void CL_JumpWidgetCommand (const char *name, xcommand_t handler)
 {
 	const char *existing = Cmd_CompleteCommandOld (name);
-	if ((!existing || strcmp (existing, name)) && !Cvar_FindVar (name))
+	if ((!existing || Q_stricmp (existing, name)) && !Cvar_FindVar (name))
 		Cmd_AddCommand (name, handler);
 }
 

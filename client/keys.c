@@ -185,28 +185,32 @@ keyname_t keynames[] =
 ==============================================================================
 */
 
+static qboolean Key_InsertCompletion (char *start, const char *name)
+{
+	size_t offset = start - key_lines[edit_line];
+	size_t length = strlen (name);
+
+	if (offset + length + 2 > sizeof (key_lines[edit_line]))
+		return false;
+	memcpy (start, name, length);
+	start[length] = ' ';
+	start[length + 1] = 0;
+	key_linepos = (int)(offset + length + 1);
+	return true;
+}
+
 void Key_CompleteCommandOld (void)
 {
-	const char	*cmd;
-	char		*s;
+	const char *cmd;
+	char *partial = key_lines[edit_line] + 1;
 
-	s = key_lines[edit_line]+1;
-	if (*s == '\\' || *s == '/')
-		s++;
-
-	cmd = Cmd_CompleteCommandOld (s);
+	if (*partial == '\\' || *partial == '/')
+		partial++;
+	cmd = Cmd_CompleteCommandOld (partial);
 	if (!cmd)
-		cmd = Cvar_CompleteVariable (s);
-	if (cmd)
-	{
+		cmd = Cvar_CompleteVariable (partial);
+	if (cmd && Key_InsertCompletion (key_lines[edit_line] + 2, cmd))
 		key_lines[edit_line][1] = '/';
-		strcpy (key_lines[edit_line]+2, cmd);
-		key_linepos = (int)strlen(cmd)+2;
-		key_lines[edit_line][key_linepos] = ' ';
-		key_linepos++;
-		key_lines[edit_line][key_linepos] = 0;
-		return;
-	}
 }
 
 /*
@@ -218,197 +222,86 @@ Stolen from Echon's EGL, echon.org but I'm sure he stole it from elsewhere :P
 extern cmdalias_t	*cmd_alias;
 extern cmd_function_t *cmd_functions;
 
-static void Key_CompleteCommand (void) {
-	cmd_function_t	*cmd, *cmdFound;
-	cmdalias_t		*alias, *aliasFound;
-	cvar_t			*cvar, *cvarFound;
-	const char		*cmdName;
-	char			*partial;
-	int				aliasCnt, cmdCnt, cvarCnt, len, offset;
-	qboolean		checkCmds = true;
+static void Key_CompleteCommand (void)
+{
+	cmd_function_t *cmd;
+	cmdalias_t *alias;
+	cvar_t *var;
+	int commands = 0, aliases = 0, variables = 0;
+	const char *match = NULL;
+	char *partial = key_lines[edit_line] + 1;
+	size_t len;
+	qboolean check_commands = true;
 
-	partial = key_lines[edit_line]+1;
-	// skip '/' and '\'
-	if ((*partial == '\\') || (*partial == '/'))
-	{
-		offset = 1;
+	if (*partial == '\\' || *partial == '/')
 		partial++;
-	}
-	else
-	{
-		offset = 0;
-	}
-
-	//r1ch: hack set completion
 	if (!Q_strncasecmp (partial, "set ", 4))
 	{
-		checkCmds = false;
+		check_commands = false;
 		partial += 4;
-		offset += 4;
 	}
 	else if (!Q_strncasecmp (partial, "cvarhelp ", 9))
 	{
-		checkCmds = false;
+		check_commands = false;
 		partial += 9;
-		offset += 9;
 	}
-
-	len = (int)strlen (partial);
-
+	len = strlen (partial);
 	if (!len)
 		return;
 
-	cmdName = NULL;
-
-	cmd = cmdFound = NULL;
-	alias = aliasFound = NULL;
-	cvar = cvarFound = NULL;
-	aliasCnt = cmdCnt = cvarCnt = 0;
-
-	//
-	// check for exact match
-	//
-	if (checkCmds)
+	if (check_commands)
 	{
-		for (cmd=cmd_functions ; cmd ; cmd=cmd->next)
+		for (cmd = cmd_functions; cmd; cmd = cmd->next)
 		{
-			if (!Q_stricmp (partial, cmd->name)) {
-				///if (cmdCnt == 0)
-				//{
-					cmdCnt++;
-					cmdFound = cmd;
-				//}
-				/*if (cmd->compFrame != compFrame)
-					cmdCnt++;
-				cmd->compFrame = compFrame;*/
+			if (Q_strncasecmp (partial, cmd->name, len))
+				continue;
+			if (!cmd->name[len])
+			{
+				Key_InsertCompletion (partial, cmd->name);
+				return;
 			}
+			match = cmd->name;
+			commands++;
 		}
-
-		for (alias=cmd_alias ; alias ; alias=alias->next)
+		alias = Cmd_FindAlias (partial);
+		if (alias)
 		{
-			if (!Q_stricmp (partial, alias->name)) {
-				//if (aliasCnt == 0)
-				//{
-					aliasCnt++;
-					aliasFound = alias;
-				//}
-				/*if (alias->compFrame != compFrame)
-					aliasCnt++;
-				alias->compFrame = compFrame;*/
-			}
-		}
-	}
-
-	for (cvar=cvar_vars ; cvar ; cvar=cvar->next)
-	{
-		if (!Q_stricmp (partial, cvar->name)) {
-			//if (cvarCnt == 0)
-			//{
-				cvarFound = cvar;
-				cvarCnt++;
-			//}
-			/*if (cvar->compFrame != compFrame)
-				cvarCnt++;
-			cvar->compFrame = compFrame;*/
-		}
-	}
-
-	//
-	// check for partial match
-	//
-	if (checkCmds)
-	{
-		for (cmd=cmd_functions ; cmd ; cmd=cmd->next)
-		{
-			if (!Q_strncasecmp (partial, cmd->name, len)) {
-				//if (cmdCnt == 0)
-				//{
-					cmdFound = cmd;
-					cmdCnt++;
-				//}
-
-				/*if (cmd->compFrame != compFrame)
-					cmdCnt++;
-				cmd->compFrame = compFrame;*/
-			}
-		}
-
-		for (alias=cmd_alias ; alias ; alias=alias->next)
-		{
-			if (!Q_strncasecmp (partial, alias->name, len)) {
-				//if (aliasCnt == 0)
-				//{
-					aliasFound = alias;
-					aliasCnt++;
-				//}
-				/*if (alias->compFrame != compFrame)
-					aliasCnt++;
-				alias->compFrame = compFrame;*/
-			}
-		}
-	}
-
-	for (cvar=cvar_vars ; cvar ; cvar=cvar->next)
-	{
-		if (!Q_strncasecmp (partial, cvar->name, len)) {
-			//if (cvarCnt == 0)
-			//{
-				cvarFound = cvar;
-				cvarCnt++;
-			//}
-			/*if (cvar->compFrame != compFrame)
-				cvarCnt++;
-			cvar->compFrame = compFrame;*/
-		}
-	}
-
-	//
-	// return a match if only one was found, otherwise list matches
-	//
-	if ((aliasCnt + cmdCnt + cvarCnt) == 1) {
-		if (cmdFound)
-			cmdName = cmdFound->name;
-		else if (aliasFound)
-			cmdName = aliasFound->name;
-		else if (cvarFound)
-			cmdName = cvarFound->name;
-		else
-			cmdName = NULL;
-	} else {
-		if (aliasCnt + cmdCnt + cvarCnt)
-			Com_Printf ("\nPossible matches:\n", LOG_CLIENT);
-		if (aliasCnt > 0) {
-			//Cbuf_AddText ("echo ----\n echo Matching aliases:\n echo ----\n");
-			Cbuf_AddText (va ("aliaslist %s\n", partial));
-		}
-
-		if (cmdCnt > 0) {
-			//Cbuf_AddText ("echo ----\n echo Matching commands:\n echo ----\n");
-			Cbuf_AddText (va ("cmdlist %s\n", partial));
-		}
-
-		if (cvarCnt > 0) {
-			//Cbuf_AddText ("echo ----\n echo Matching cvars:\n echo ----\n");
-			Cbuf_AddText (va ("cvarlist %s\n", partial));
-		}
-	}
-
-	if (cmdName)
-	{
-		int cmdLen;
-		cmdLen = (int)strlen(cmdName);
-		if (cmdLen + offset + 2 >= MAXCMDLINE)
-		{
-			Com_DPrintf ("Key_CompleteCommand: expansion would overflow command buffer\n");
+			Key_InsertCompletion (partial, alias->name);
 			return;
 		}
-		//key_lines[edit_line][1] = '/';
-		//memmove (key_lines[edit_line]+offset+1, key_lines[edit_line]+offset+1+cmdLen, offset);
-		strcpy (key_lines[edit_line]+offset+1, cmdName);
-		key_linepos = 1 + offset + cmdLen;
-		key_lines[edit_line][key_linepos] = ' ';
-		key_linepos++;
-		key_lines[edit_line][key_linepos] = 0;
+		for (alias = cmd_alias; alias; alias = alias->next)
+		{
+			if (!Q_strncasecmp (partial, alias->name, len))
+			{
+				match = alias->name;
+				aliases++;
+			}
+		}
+	}
+	for (var = cvar_vars; var; var = var->next)
+	{
+		if (Q_strncasecmp (partial, var->name, len))
+			continue;
+		if (!var->name[len])
+		{
+			Key_InsertCompletion (partial, var->name);
+			return;
+		}
+		match = var->name;
+		variables++;
+	}
+
+	if (commands + aliases + variables == 1)
+		Key_InsertCompletion (partial, match);
+	else if (match)
+	{
+		Com_Printf ("\nPossible matches:\n", LOG_CLIENT);
+		if (aliases)
+			Cbuf_AddText (va ("aliaslist %s\n", partial));
+		if (commands)
+			Cbuf_AddText (va ("cmdlist %s\n", partial));
+		if (variables)
+			Cbuf_AddText (va ("cvarlist %s\n", partial));
 	}
 }
 
@@ -548,47 +441,17 @@ static void Key_ConsoleLegacy (int key)
 	{	// command completion
 		if (cl_cmdcomplete->intvalue == 1)
 		{
-			const char *cmd;
-			int len, i;
-			char *fragment;
-			cvar_t *var;
-			const char *best = "~";
-			const char *least = "~";
+			char *partial = key_lines[edit_line] + 1;
+			const char *space, *match;
 
-			len = (int)strlen(key_lines[edit_line]);
-			for (i = 0 ; i < len - 1 ; i++)
-			{
-				if (key_lines[edit_line][i] == ' ')
-					return;
-			}
-			fragment = key_lines[edit_line] + 1;
-
-			len--;
-			for (var = cvar_vars->next ; var ; var = var->next)
-			{
-				if (strcmp(var->name, fragment) >= 0 && strcmp(best, var->name) > 0)
-					best = var->name;
-				if (strcmp(var->name, least) < 0)
-					least = var->name;
-			}
-			cmd = Cmd_CompleteCommand(fragment);
-			//if (strcmp(cmd, fragment) >= 0 && strcmp(best, cmd) > 0)
-			if (cmd)
-				best = cmd;
-			if (best[0] == '~')
-			{
-				cmd = Cmd_CompleteCommand(" ");
-				if (strcmp(cmd, least) < 0)
-					best = cmd;
-				else
-					best = least;
-			}
-
-			//r1: maybe completing cvar/cmd from net?
-			snprintf(key_lines[edit_line], sizeof(key_lines[edit_line])-1, "]%s ", best);
-			key_lines[edit_line][sizeof(key_lines[edit_line])-1] = 0;
-
-			key_linepos = (int)strlen(key_lines[edit_line]);
+			if (*partial == '\\' || *partial == '/')
+				partial++;
+			space = strchr (partial, ' ');
+			if (space && space[1])
+				return;
+			match = Cmd_CompleteCommand (partial);
+			if (match)
+				Key_InsertCompletion (partial, match);
 		}
 		else if (cl_cmdcomplete->value == 2)
 		{

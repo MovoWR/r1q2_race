@@ -5,7 +5,6 @@
 /* Read-only native services for the frozen reminder discovery code. */
 #include <ctype.h>
 extern cmd_function_t *cmd_functions;
-extern cmdalias_t *cmd_alias;
 extern int keydown[256];
 #define ALIAS_LOOP_COUNT 16
 #define NUM_FPS_SLOTS JUMP_FPS_SLOTS
@@ -53,18 +52,9 @@ static qboolean Cmd_Exists (const char *name)
 {
 	cmd_function_t *command;
 	for (command = cmd_functions; command; command = command->next)
-		if (!strcmp (command->name, name))
+		if (!Q_stricmp (command->name, name))
 			return true;
 	return false;
-}
-
-static const char *Cmd_AliasCommand (const char *name)
-{
-	cmdalias_t *alias;
-	for (alias = cmd_alias; alias; alias = alias->next)
-		if (!strcmp (alias->name, name))
-			return alias->value;
-	return NULL;
 }
 
 static const char *Key_BindingForKey (int key)
@@ -288,7 +278,9 @@ static qboolean SCR_FpsCommand (const char *line, qboolean held, int depth, int 
 
 	/* Keep complete tokens so truncated text cannot appear to be numeric. */
 	char args[4][MAX_STRING_CHARS];
-	const char *rest = line, *alias;
+	char *c;
+	const char *rest = line;
+	cmdalias_t *alias;
 	int argc = 0;
 
 	*active = false;
@@ -300,10 +292,10 @@ static qboolean SCR_FpsCommand (const char *line, qboolean held, int depth, int 
 	/* Registered commands win over aliases, then aliases win over cvars. */
 	if (!Cmd_Exists (args[0]))
 	{
-		alias = Cmd_AliasCommand (args[0]);
+		alias = Cmd_FindAlias (args[0]);
 		if (alias)
-			return SCR_FpsScript (alias, held, depth + 1, budget, caption, size, active);
-		if (!strcmp (args[0], "cl_maxfps") && argc >= 2)
+			return SCR_FpsScript (alias->value, held, depth + 1, budget, caption, size, active);
+		if (!Q_stricmp (args[0], "cl_maxfps") && argc >= 2)
 		{
 			/* Cvar_Command joins every value token, not only the first. */
 			if (argc != 2)
@@ -318,6 +310,8 @@ static qboolean SCR_FpsCommand (const char *line, qboolean held, int depth, int 
 		return false;
 	}
 
+	for (c = args[0]; *c; c++)
+		*c = (char)tolower ((unsigned char)*c);
 	if (!strcmp (args[0], "if") && argc == 4)
 	{
 		if (!SCR_FpsConditional (rest, held, depth, budget, caption, size, active))
@@ -398,7 +392,7 @@ static qboolean SCR_FpsCommand (const char *line, qboolean held, int depth, int 
 		return false;
 	}
 
-	if (argc < 2 || strcmp (args[1], "cl_maxfps"))
+	if (argc < 2 || Q_stricmp (args[1], "cl_maxfps"))
 		return false;
 	if ((!strcmp (args[0], "set") || !strcmp (args[0], "seta") ||
 			!strcmp (args[0], "setu") || !strcmp (args[0], "sets")) &&

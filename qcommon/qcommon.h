@@ -585,6 +585,8 @@ then searches for a command or variable that matches the first token.
 */
 
 void	Cmd_Init (void);
+int EXPORT Cmd_CompareNames (const void *left, const void *right);
+cmdalias_t *Cmd_FindAlias (const char *name);
 
 void	EXPORT Cmd_AddCommand (const char *cmd_name, xcommand_t function);
 // called by the init functions of other parts of the program to

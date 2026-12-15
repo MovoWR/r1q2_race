@@ -133,10 +133,10 @@ static void CL_JumpDoubleJumpCommands (void)
 	const char *existing;
 
 	existing = Cmd_CompleteCommandOld ("+dj");
-	if (!existing || strcmp (existing, "+dj"))
+	if (!existing || Q_stricmp (existing, "+dj"))
 		Cmd_AddCommand ("+dj", CL_JumpDoubleJump_f);
 	existing = Cmd_CompleteCommandOld ("-dj");
-	if (!existing || strcmp (existing, "-dj"))
+	if (!existing || Q_stricmp (existing, "-dj"))
 		Cmd_AddCommand ("-dj", CL_JumpDoubleJump_f);
 }
 
@@ -215,7 +215,7 @@ void CL_JumpInit (void)
 	{
 		Com_sprintf (jump_fps_names[i - 20], sizeof (jump_fps_names[0]), "f%d", i);
 		existing = Cmd_CompleteCommandOld (jump_fps_names[i - 20]);
-		if ((!existing || strcmp (existing, jump_fps_names[i - 20])) &&
+		if ((!existing || Q_stricmp (existing, jump_fps_names[i - 20])) &&
 			!Cvar_FindVar (jump_fps_names[i - 20]))
 			Cmd_AddCommand (jump_fps_names[i - 20], CL_JumpFpsShortcut_f);
 	}

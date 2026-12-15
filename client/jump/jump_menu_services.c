@@ -433,7 +433,7 @@ void CL_JumpUIRegisterCommands (const cmdreg_t *commands)
 	for (; commands->name; commands++)
 	{
 		const char *existing = Cmd_CompleteCommandOld (commands->name);
-		if ((!existing || strcmp (existing, commands->name)) && !Cvar_FindVar (commands->name))
+		if ((!existing || Q_stricmp (existing, commands->name)) && !Cvar_FindVar (commands->name))
 			Cmd_AddCommand (commands->name, commands->function);
 	}
 }

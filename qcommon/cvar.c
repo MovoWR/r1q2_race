@@ -299,12 +299,12 @@ const char *Cvar_CompleteVariable (const char *partial)
 		
 	// check exact match (note, don't use rbtree since we want some kind of order here)
 	for (cvar=cvar_vars ; cvar ; cvar=cvar->next)
-		if (!strcmp (partial,cvar->name))
+		if (!Q_stricmp (partial, cvar->name))
 			return cvar->name;
 
 	// check partial match
 	for (cvar=cvar_vars ; cvar ; cvar=cvar->next)
-		if (!strncmp (partial,cvar->name, len))
+		if (!Q_strncasecmp (partial, cvar->name, len))
 			return cvar->name;
 
 	return NULL;
@@ -349,11 +349,30 @@ static cvar_t *Cvar_Add (const char *var_name, const char *var_value, int flags)
 }
 
 
+/* Assign the current value without disturbing a pending map change. */
+static void Cvar_AssignValue (cvar_t *var, const char *value)
+{
+	char *old_string = var->string;
+
+	var->string = CopyString (value, TAGMALLOC_CVAR);
+	var->value = (float)atof (var->string);
+	var->intvalue = (int)var->value;
+	if (!var->intvalue && FLOAT_NE_ZERO(var->value))
+		var->intvalue = 1;
+	var->modified = true;
+
+	if (var->changed)
+		var->changed (var, old_string, var->string);
+	if (var->flags & CVAR_USERINFO)
+		userinfo_modified = true;
+	Z_Free (old_string);
+}
+
 /*
 ============
 Cvar_Get
 
-If the variable already exists, the value will not be set
+Existing variables keep their value unless it is invalid for new info flags.
 The flags will be or'ed in if the variable exists.
 ============
 */
@@ -370,11 +389,39 @@ cvar_t * EXPORT Cvar_Get (const char *var_name, const char *var_value, int flags
 			Com_Printf("invalid info cvar name\n", LOG_GENERAL);
 			return NULL;
 		}
+		if (var_value && !Cvar_InfoValidate (var_value))
+		{
+			Com_Printf ("invalid info cvar value\n", LOG_GENERAL);
+			return NULL;
+		}
 	}
 
 	var = Cvar_FindVar (var_name);
 	if (var)
 	{
+		/* A local variable can acquire info flags at first registration. */
+		if ((flags & (CVAR_USERINFO | CVAR_SERVERINFO)) && !(var->flags & (CVAR_USERINFO | CVAR_SERVERINFO)))
+		{
+			if (!Cvar_InfoValidate (var->string))
+			{
+				if (!var_value)
+				{
+					Com_Printf ("invalid info cvar value\n", LOG_GENERAL);
+					return NULL;
+				}
+				Cvar_AssignValue (var, var_value);
+			}
+			if (var->latched_string && !Cvar_InfoValidate (var->latched_string))
+			{
+				Z_Free (var->latched_string);
+				var->latched_string = NULL;
+			}
+		}
+		/* A config or +set may have created this before registration. */
+		if (var_value && strcmp (var->name, var_name) && !Cvar_IsRegistered (var))
+			memcpy (var->name, var_name, strlen (var_name));
+		if ((flags & CVAR_USERINFO) && !(var->flags & CVAR_USERINFO))
+			userinfo_modified = true;
 		var->flags |= flags;
 		Cvar_RememberDefault (var, var_value, true);
 		return var;
@@ -382,15 +429,6 @@ cvar_t * EXPORT Cvar_Get (const char *var_name, const char *var_value, int flags
 
 	if (!var_value)
 		return NULL;
-
-	if (flags & (CVAR_USERINFO | CVAR_SERVERINFO))
-	{
-		if (!Cvar_InfoValidate (var_value))
-		{
-			Com_Printf("invalid info cvar value\n", LOG_GENERAL);
-			return NULL;
-		}
-	}
 
 	var = Cvar_Add (var_name, var_value, flags);
 	Cvar_RememberDefault (var, var_value, true);
@@ -420,7 +458,6 @@ Cvar_Set2
 static cvar_t *Cvar_Set2 (const char *var_name, const char *value, qboolean force)
 {
 	cvar_t	*var;
-	char *old_string;
 
 	Q_assert (var_name != NULL);
 	Q_assert (value != NULL);
@@ -513,26 +550,7 @@ static cvar_t *Cvar_Set2 (const char *var_name, const char *value, qboolean forc
 	if (!strcmp(value, var->string))
 		return var;		// not changed
 
-	old_string = var->string;
-	var->string = CopyString(value, TAGMALLOC_CVAR);
-
-	var->value = (float)atof (var->string);
-	var->intvalue = (int)var->value;
-
-	//r1: fix 0 case
-	if (!var->intvalue && FLOAT_NE_ZERO(var->value))
-		var->intvalue = 1;
-
-	var->modified = true;
-
-	if (var->changed)
-		var->changed (var, old_string, var->string);
-
-	if (var->flags & CVAR_USERINFO)
-		userinfo_modified = true;	// transmit at next oportunity
-	
-	Z_Free (old_string);	// free the old value string
-
+	Cvar_AssignValue (var, value);
 	return var;
 }
 
@@ -563,43 +581,27 @@ Cvar_FullSet
 */
 cvar_t *Cvar_FullSet (const char *var_name, const char *value, int flags)
 {
-	char	*old_string;
+	char	*latched;
 	cvar_t	*var;
 	
 	var = Cvar_FindVar (var_name);
-	if (!var)
-	{	// create it
-		if ((flags & (CVAR_USERINFO | CVAR_SERVERINFO)) &&
-			(!Cvar_InfoValidate (var_name) || !Cvar_InfoValidate (value)))
-		{
-			Com_Printf ("invalid info cvar name or value\n", LOG_GENERAL);
-			return NULL;
-		}
-		return Cvar_Add (var_name, value, flags);
+	if ((flags & (CVAR_USERINFO | CVAR_SERVERINFO)) &&
+		(!Cvar_InfoValidate (var_name) || !Cvar_InfoValidate (value)))
+	{
+		Com_Printf ("invalid info cvar name or value\n", LOG_GENERAL);
+		return var;
 	}
-
-	var->modified = true;
+	if (!var)
+		return Cvar_Add (var_name, value, flags);
 
 	if (var->flags & CVAR_USERINFO)
-		userinfo_modified = true;	// transmit at next oportunity
-
-	old_string = var->string;
-
-	var->string = CopyString(value, TAGMALLOC_CVAR);
-	var->value = (float)atof (var->string);
-	var->intvalue = (int)var->value;
-
-	if (var->changed)
-		var->changed (var, old_string, var->string);
-
-	Z_Free (old_string);
-
-	//r1: fix 0 case
-	if (!var->intvalue && FLOAT_NE_ZERO(var->value))
-		var->intvalue = 1;
-
+		userinfo_modified = true;	// also transmit removal of the flag
+	latched = var->latched_string;
+	var->latched_string = NULL;
 	var->flags = flags;
-
+	Cvar_AssignValue (var, value);
+	if (latched)
+		Z_Free (latched);
 	return var;
 }
 
@@ -1068,7 +1070,7 @@ Reads in all archived cvars
 */
 void Cvar_Init (void)
 {
-	cvartree = rbinit ((int (EXPORT *)(const void *, const void *))strcmp, 0);
+	cvartree = rbinit (Cmd_CompareNames, 0);
 
 	Cmd_AddCommand ("set", Cvar_Set_f);
 	Cmd_AddCommand ("seta", Cvar_SetFlag_f);
