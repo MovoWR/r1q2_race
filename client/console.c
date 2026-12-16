@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "client.h"
 #include "jump/jump_layout.h"
+#include "jump/jump_rank.h"
 #include "ref_present.h"
 #include "con_prompt.h"
 #include <ctype.h>
@@ -34,6 +35,8 @@ static cvar_t *con_scroll, *con_history, *con_timestamps, *con_timestampsformat;
 static cvar_t *con_timestampscolor, *con_auto_chat, *con_height;
 static con_prompt_t console_prompt, message_prompt;
 static qboolean console_interactive, console_remote, console_height_sync;
+static uint32_t con_rank_colors[CON_TEXTSIZE];
+static rank_color_span_t con_rank_span;
 static netadr_t console_remote_address;
 static char console_remote_password[128];
 extern char key_lines[32][MAXCMDLINE];
@@ -537,6 +540,7 @@ Con_Clear_f
 */
 static void Con_Clear_f (void)
 {
+	memset (con_rank_colors, 0, sizeof (con_rank_colors));
 	memset (con.text, ' ', sizeof(con.text));
 	memset (con.timestamp_length, 0, sizeof (con.timestamp_length));
 	con.x = 0;
@@ -704,14 +708,16 @@ static void Con_MessageModex_f (void)
 static void Con_Resize (int width)
 {
 	char	tbuf[CON_TEXTSIZE];
+	uint32_t rankbuf[CON_TEXTSIZE];
 	unsigned char stamps[CON_MAXLINES];
-	int		i, j, oldwidth, oldtotallines, numlines, numchars;
+	int		i, oldwidth, oldtotallines, numlines, numchars;
 
 	oldwidth = con.linewidth;
 	con.linewidth = width;
 	oldtotallines = con.totallines;
 	con.totallines = CON_TEXTSIZE / con.linewidth;
-	numlines = oldtotallines;
+	/* Con_Init invalidates the old width before rebuilding the console. */
+	numlines = oldwidth > 0 ? oldtotallines : 0;
 
 	if (con.totallines < numlines)
 		numlines = con.totallines;
@@ -722,21 +728,20 @@ static void Con_Resize (int width)
 		numchars = con.linewidth;
 
 	memcpy (tbuf, con.text, CON_TEXTSIZE);
+	memcpy (rankbuf, con_rank_colors, sizeof (rankbuf));
 	memcpy (stamps, con.timestamp_length, sizeof (stamps));
 	memset (con.timestamp_length, 0, sizeof (con.timestamp_length));
 	memset (con.text, ' ', CON_TEXTSIZE);
+	memset (con_rank_colors, 0, sizeof (con_rank_colors));
 
 	for (i=0 ; i<numlines ; i++)
 	{
-		con.timestamp_length[con.totallines - 1 - i] = stamps[(con.current - i + oldtotallines) % oldtotallines];
-		if (con.timestamp_length[con.totallines - 1 - i] > numchars)
-			con.timestamp_length[con.totallines - 1 - i] = (unsigned char)numchars;
-		for (j=0 ; j<numchars ; j++)
-		{
-			con.text[(con.totallines - 1 - i) * con.linewidth + j] =
-					tbuf[((con.current - i + oldtotallines) %
-							oldtotallines) * oldwidth + j];
-		}
+		int to = con.totallines - 1 - i;
+		int from = (con.current - i + oldtotallines) % oldtotallines;
+		con.timestamp_length[to] = stamps[from] > numchars ? (unsigned char)numchars : stamps[from];
+		memcpy (con.text + to * con.linewidth, tbuf + from * oldwidth, numchars);
+		memcpy (con_rank_colors + to * con.linewidth, rankbuf + from * oldwidth,
+			numchars * sizeof (rankbuf[0]));
 	}
 }
 /*
@@ -765,6 +770,8 @@ void Con_CheckResize (void)
 		con.linewidth = width;
 		con.totallines = sizeof(con.text) / con.linewidth;
 		memset (con.text, ' ', sizeof(con.text));
+		memset (con_rank_colors, 0, sizeof (con_rank_colors));
+		memset (con.timestamp_length, 0, sizeof (con.timestamp_length));
 	}
 	else
 	{
@@ -839,6 +846,8 @@ static void Con_Linefeed (void)
 	con.current++;
 	memset (&con.text[(con.current%con.totallines)*con.linewidth]
 	, ' ', con.linewidth);
+	memset (con_rank_colors + (con.current % con.totallines) * con.linewidth,
+		0, con.linewidth * sizeof (con_rank_colors[0]));
 	con.timestamp_length[con.current % con.totallines] = 0;
 	if (con_timestamps && con_timestamps->intvalue)
 	{
@@ -856,6 +865,13 @@ static void Con_Linefeed (void)
 		con.display = con.current;
 }
 
+void Con_SetRankSpan (unsigned color, size_t start, size_t length)
+{
+	con_rank_span.color = color;
+	con_rank_span.start = start;
+	con_rank_span.length = length;
+}
+
 /*
 ================
 Con_Print
@@ -867,7 +883,7 @@ If no console is visible, the text will appear at the top of the game window
 */
 void Con_Print (const char *txt)
 {
-	int		y;
+	const char *start = txt;
 	int		c, l;
 	static int	cr;
 	int		mask;
@@ -924,12 +940,17 @@ void Con_Print (const char *txt)
 			break;
 
 		default:	// display character and advance
-			y = con.current % con.totallines;
-			con.text[y*con.linewidth+con.x] = c | mask | con.ormask;
+		{
+			int cell = (con.current % con.totallines) * con.linewidth + con.x;
+			size_t offset = txt - start - 1;
+			con.text[cell] = c | mask | con.ormask;
+			con_rank_colors[cell] = offset >= con_rank_span.start &&
+				offset - con_rank_span.start < con_rank_span.length ? con_rank_span.color : 0;
 			con.x++;
 			if (con.x >= con.linewidth)
 				con.x = 0;
 			break;
+		}
 		}
 		
 	}
@@ -990,28 +1011,29 @@ static void Con_DrawField (const con_field_t *field, int x, int y, int width)
 
 static void Con_DrawLine (int row, int y, float alpha, qboolean notify, qboolean rich)
 {
-	int x, skip = notify ? con.timestamp_length[row % con.totallines] : 0;
-	unsigned int color = 0xffaaaaaa;
-	const char *line = con.text + (row % con.totallines) * con.linewidth;
+	int index = row % con.totallines, stamp = con.timestamp_length[index];
+	int x, skip = notify ? stamp : 0, start = index * con.linewidth;
+	uint32_t timestamp_color = 0xffaaaaaa, current = 0;
+	qboolean ranked = rich && CL_JumpRankColors ();
+	const char *line = con.text + start;
 	if (rich)
 	{
-		CL_JumpParseColor (con_timestampscolor->string, &color);
+		CL_JumpParseColor (con_timestampscolor->string, &timestamp_color);
 		R_ClearColor ();
 		R_SetAlpha (alpha);
 	}
 	for (x = skip; x < con.linewidth; x++)
 	{
-		if (rich && !notify && x == 0)
+		uint32_t rank = ranked ? con_rank_colors[start + x] : 0;
+		uint32_t color = x < stamp ? timestamp_color : rank;
+		int glyph = (unsigned char)line[x];
+		if (rich && color != current)
 		{
-			R_SetColor (color);
+			R_SetColor (color ? color : 0xffffffffu);
 			R_SetAlpha (alpha);
+			current = color;
 		}
-		if (rich && x == con.timestamp_length[row % con.totallines])
-		{
-			R_ClearColor ();
-			R_SetAlpha (alpha);
-		}
-		re.DrawChar ((x - skip + 1) * 8, y, (unsigned char)line[x]);
+		re.DrawChar ((x - skip + 1) * 8, y, rank ? glyph & 127 : glyph);
 	}
 	if (rich)
 		R_ClearColor ();

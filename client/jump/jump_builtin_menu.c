@@ -226,6 +226,7 @@ const char *ui_builtin_menu =
 	"    style --live\n"
 	"    toggle --status \"Mark map origin (0, 0, 0).\" \"world origin\" cl_drawworldorigin\n"
 	"    toggle --status \"Mute all player jump voices in Jump games.\" \"mute player jump sounds\" s_mute_player_jump_sounds\n"
+	"    toggle --status \"Color Jump player names by global rank.\" \"rank colors\" cl_rank_colors\n"
 	"\n"
 	"    range --show-value --status \"Scale world and model lighting together.\" \"lighting modulation\" gl_modulate 1 20 0.5\n"
 	"    range --show-value --status \"Adjust static lighting brightness.\" \"lightmap brightness\" gl_brightness 0 1 0.1\n"

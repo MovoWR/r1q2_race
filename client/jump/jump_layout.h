@@ -153,6 +153,7 @@ void SCR_HudEditorPrepare (void);
 
 void CL_JumpLayoutNativeBegin (int id);
 qboolean CL_ConsoleLayoutNativeBegin (int id);
+void CL_JumpDrawRankedSpan (int x, int y, const char *text, size_t length, int mask, unsigned color);
 qboolean CL_JumpLayoutCustomized (int id);
 void CL_JumpLayoutNativeEnd (void);
 void CL_JumpLayoutClear (void);

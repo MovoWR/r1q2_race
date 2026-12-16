@@ -2,7 +2,7 @@ VPATH=../../game ../../linux ../../qcommon ../../server ../../client ../../clien
 
 quake2_SRC:=cl_cin.c cl_media.c cl_movie.c cl_ents.c cl_fx.c cl_input.c cl_inv.c cl_main.c cl_timing.c cl_translate.c\
 	    cl_parse.c cl_pred.c cl_tent.c cl_scrn.c cl_view.c cl_newfx.c\
-	    jump_commands.c jump_prediction.c jump_config.c jump_input.c\
+	    jump_commands.c jump_rank.c rank_color_data.c jump_prediction.c jump_config.c jump_input.c\
 	    sh_nerdstats.c sh_netmeter.c jump_network.c jump_widgets.c jump_layout.c jump_layout_native.c jump_editor.c jump_ui_compat.c jump_menu.c jump_script.c jump_ui.c jump_builtin_menu.c jump_menu_services.c jump_sh_commands.c jump_playerconfig.c jump_playermodels.c jump_demos.c jump_display.c jump_video_ui.c jump_browser_ui.c jump_servers.c jump_servers_http.c jump_field.c jump_reminders.c jump_beams.c jump_draw.c strafe_helper_draw.c strafe_efficiency.c strafe_helper_customization.c sh_efficiency_draw.c\
 	    con_prompt.c console.c keys.c menu.c snd_dma.c snd_mem.c snd_ogg.c snd_stream.c snd_music.c snd_music_al.c snd_movie_al.c snd_mix.c qmenu.c\
 	    m_flash.c\

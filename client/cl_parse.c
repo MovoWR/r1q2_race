@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cl_parse.c  -- parse a message received from the server
 
 #include "client.h"
+#include "jump/jump_rank.h"
 
 int			serverPacketCount;
 int			noFrameFromServerPacket;
@@ -1201,39 +1202,71 @@ void CL_ParsePrint (void)
 
 	if (i == PRINT_CHAT)
 	{
+		rank_color_span_t span = {0};
+		const char *format = "%s";
+
 		if (CL_IgnoreMatch (s))
 			return;
 
 		CL_TranslateChat (s);
 
 		S_StartLocalSound ("misc/talk.wav");
+		CL_JumpRankChat (s, &span);
 		if (cl_filterchat->intvalue)
 		{
-			StripHighBits(s, (int)cl_filterchat->intvalue == 2);
-			strcat (s, "\n");
+			int strict = cl_filterchat->intvalue == 2;
+			if (span.color)
+			{
+				size_t pos, start = 0, length = 0;
+				unsigned high = strict ? 127 : 255;
+				for (pos = 0; pos < span.start + span.length; pos++)
+				{
+					unsigned c = (byte)s[pos];
+					if (c < 32 || c > high)
+						continue;
+					if (pos < span.start)
+						start++;
+					else
+						length++;
+				}
+				span.start = start;
+				span.length = length;
+			}
+			StripHighBits(s, strict);
+			/* The message buffer may already be full. Only the console needs the newline. */
+			format = "%s\n";
 		}
 		con.ormask = 128;
 
 		CL_CheckForIP (s);
 		CL_CheckForURL (s);
-		SCR_AddChatMessage (s);
+		SCR_AddRankedChatMessage (s, span.color, span.start, span.length);
 
 		//r1: change !p_version to !version since p is for proxies
 		if ((strstr (s, "!r1q2_version") || strstr (s, "!version")) &&
 			(cls.lastSpamTime == 0 || cls.realtime > cls.lastSpamTime + 300000))
 			cls.spamTime = cls.realtime + (int)(random() * 1500);
 
-		Com_Printf ("%s", LOG_CLIENT|LOG_CHAT, s);
+		if (span.length)
+			Con_SetRankSpan (span.color, span.start, span.length);
+		Com_Printf (format, LOG_CLIENT|LOG_CHAT, s);
+		Con_SetRankSpan (0, 0, 0);
 	}
 	else
 	{
-		int		len;
+		size_t len;
+		rank_color_span_t span;
+		bool ranked = i == PRINT_HIGH && CL_JumpRankMessage (s, &span);
 
+		if (ranked)
+			Con_SetRankSpan (span.color, span.start, span.length);
 		Com_Printf ("%s", LOG_CLIENT, s);
+		if (ranked)
+			Con_SetRankSpan (0, 0, 0);
 
 		//strip newline for trigger match
 		len = strlen(s);
-		if (s[len-1] == '\n')
+		if (len && s[len-1] == '\n')
 			s[len-1] = '\0';
 
 		Cmd_ExecTrigger (s); //Triggers

@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "client.h"
 #include "jump/jump.h"
 #include "jump/jump_layout.h"
+#include "jump/jump_rank.h"
 #include "ref_present.h"
 
 const refpresent2_t *scr_rich_presentation;
@@ -582,7 +583,28 @@ void SCR_Sky_f (void)
 #define CHATHUD_MAX_LINES 32
 
 static char		chathud_messages[CHATHUD_MAX_LINES][512];
+static rank_color_span_t chathud_ranks[CHATHUD_MAX_LINES];
 static unsigned	chathud_index = 0;
+
+static void SCR_DrawRankedText (int x, int y, const char *text, int mask,
+	const rank_color_span_t *span)
+{
+	size_t i = 0, length = strlen (text);
+
+	if (span && span->color && span->start < length && span->length)
+	{
+		size_t count = span->length;
+		if (count > length - span->start)
+			count = length - span->start;
+		for (; i < span->start; i++, x += 8)
+			re.DrawChar (x, y, (unsigned char)text[i] ^ mask);
+		CL_JumpDrawRankedSpan (x, y, text + i, count, mask, span->color);
+		i += count;
+		x += (int)count * 8;
+	}
+	for (; i < length; i++, x += 8)
+		re.DrawChar (x, y, (unsigned char)text[i] ^ mask);
+}
 
 void SCR_ClearChatMessages (void)
 {
@@ -606,8 +628,9 @@ void SCR_Chathud_Changed (cvar_t *self, char *old, char *newValue)
 
 void SCR_DrawChatHud (void)
 {
-	int		x, v;
+	int		v;
 	int		i, j;
+	qboolean ranks = CL_JumpRankColors ();
 
 	if (!scr_chathud_y->intvalue)
 		v = cl.refdef.height - (8 * (scr_chathud_lines->intvalue + 4));
@@ -616,14 +639,15 @@ void SCR_DrawChatHud (void)
 
 	for (i = chathud_index, j = 0; j <  scr_chathud_lines->intvalue; i++, j++)
 	{
-		for (x = 0; chathud_messages[i % scr_chathud_lines->intvalue][x] ; x++)
-			re.DrawChar ( (x+scr_chathud_x->intvalue)<<3, v, chathud_messages[i % scr_chathud_lines->intvalue][x]);
+		int slot = i % scr_chathud_lines->intvalue;
+		SCR_DrawRankedText (scr_chathud_x->intvalue * 8, v, chathud_messages[slot], 0,
+			ranks ? &chathud_ranks[slot] : NULL);
 
 		v += 8;
 	}
 }
 
-void SCR_AddChatMessage (const char *chat)
+void SCR_AddRankedChatMessage (const char *chat, unsigned color, size_t rank_start, size_t rank_length)
 {
 	unsigned	i, index;
 	size_t		j;
@@ -690,7 +714,7 @@ void SCR_AddChatMessage (const char *chat)
 
 			length = bestlen;
 
-			if (scr_chathud_highlight->intvalue & 4)
+			if ((scr_chathud_highlight->intvalue & 4) && tempchat[bestoffset + length])
 				length++;
 
 			if (!(scr_chathud_highlight->intvalue & 2))
@@ -735,8 +759,16 @@ void SCR_AddChatMessage (const char *chat)
 		}
 	}
 
-	strncpy (chathud_messages[chathud_index % scr_chathud_lines->intvalue], tempchat, sizeof(chathud_messages[0])-1);
+	Q_strncpy (chathud_messages[index], tempchat, sizeof(chathud_messages[0]) - 1);
+	chathud_ranks[index].color = color;
+	chathud_ranks[index].start = rank_start;
+	chathud_ranks[index].length = rank_length;
 	chathud_index++;
+}
+
+void SCR_AddChatMessage (const char *chat)
+{
+	SCR_AddRankedChatMessage (chat, 0, 0, 0);
 }
 
 void SCR_Conheight_Changed (cvar_t *self, char *old, char *newValue)
@@ -1294,6 +1326,27 @@ void DrawHUDString (const char *string, int x, int y, int centerwidth, int xor)
 	}
 }
 
+static void SCR_DrawLayoutText (const char *text, int x, int y, int centerwidth,
+	int mask, qboolean next_map, const rank_color_span_t *name)
+{
+	rank_color_span_t span;
+
+	if (name ? name->color != 0 : CL_JumpRankLayout (text, next_map, &span))
+	{
+		if (centerwidth)
+			x += (centerwidth - (int)strlen (text) * 8) / 2;
+		else if (viddef.height * scr_conlines > y)
+			return;
+		SCR_DrawRankedText (x, y, text, mask, name ? name : &span);
+	}
+	else if (centerwidth)
+		DrawHUDString (text, x, y, centerwidth, mask);
+	else if (mask)
+		DrawAltString (x, y, text);
+	else
+		DrawString (x, y, text);
+}
+
 
 /*
 ==============
@@ -1561,18 +1614,37 @@ void SCR_ExecuteLayoutString (char *s)
 				}
 				else if (!strcmp(token, "stat_string"))
 				{
+					int stat, slot;
+					rank_color_span_t span = {0};
 					token = COM_Parse (&s);
 					index = atoi(token);
 
 					if (index < 0 || index >= MAX_STATS)
 						Com_Error (ERR_DROP, "Bad stats index %d in block 'stat_string' whilst parsing layout string", index);
 
-					index = cl.frame.playerstate.stats[index];
+					stat = index;
+					index = cl.frame.playerstate.stats[stat];
 
 					if (index < 0 || index >= MAX_CONFIGSTRINGS)
 						Com_Error (ERR_DROP, "Bad stat_string index %d whilst parsing layout string", index);
 
-					DrawString (x, y, cl.configstrings[index]);
+					token = cl.configstrings[index];
+					slot = index - CS_GENERAL;
+					if (stat == 27)
+					{
+						if (slot >= 0 && slot < MAX_CLIENTS &&
+							cl.configstrings[CS_PLAYERSKINS + slot][0] &&
+							!strcmp (token, cl.clientinfo[slot].name))
+						{
+							span.length = strlen (token);
+							CL_JumpRankName (token, &span.color);
+						}
+						SCR_DrawLayoutText (token, x, y, 0, 0, false, &span);
+					}
+					else
+						SCR_DrawLayoutText (token, x, y, 0, 0,
+							(stat == 3 && slot == 72) || (stat == 5 && slot == 73) ||
+							(stat == 12 && slot == 74), NULL);
 					continue;
 				}
 
@@ -1581,13 +1653,13 @@ void SCR_ExecuteLayoutString (char *s)
 					if (token[7] == '2' && token[8] == 0)
 					{
 						token = COM_Parse (&s);
-						DrawHUDString (token, x, y, 320,0x80);
+						SCR_DrawLayoutText (token, x, y, 320, 0x80, false, NULL);
 						continue;
 					}
 					else
 					{
 						token = COM_Parse (&s);
-						DrawHUDString (token, x, y, 320, 0);
+						SCR_DrawLayoutText (token, x, y, 320, 0, false, NULL);
 						continue;
 					}
 				}
@@ -1596,13 +1668,13 @@ void SCR_ExecuteLayoutString (char *s)
 					if (token[6] == '2' && token[7] == 0)
 					{
 						token = COM_Parse (&s);
-						DrawAltString (x, y, token);
+						SCR_DrawLayoutText (token, x, y, 0, 0x80, false, NULL);
 						continue;
 					}
 					else
 					{
 						token = COM_Parse (&s);
-						DrawString (x, y, token);
+						SCR_DrawLayoutText (token, x, y, 0, 0, false, NULL);
 						continue;
 					}
 				}
@@ -1632,6 +1704,7 @@ void SCR_ExecuteLayoutString (char *s)
 				else if (!strcmp(token, "client"))
 				{	// draw a deathmatch client block
 					int		score, ping, time;
+					rank_color_span_t span = {0};
 
 					token = COM_Parse (&s);
 					x = viddef.width/2 - 160 + atoi(token);
@@ -1657,7 +1730,9 @@ void SCR_ExecuteLayoutString (char *s)
 					token = COM_Parse (&s);
 					time = atoi(token);
 
-					DrawAltString (x+32, y, ci->name);
+					span.length = strlen (ci->name);
+					CL_JumpRankName (ci->name, &span.color);
+					SCR_DrawLayoutText (ci->name, x+32, y, 0, 0x80, false, &span);
 					DrawString (x+32, y+8,  "Score: ");
 					DrawAltString (x+32+7*8, y+8,  va("%i", score));
 
@@ -1673,6 +1748,7 @@ void SCR_ExecuteLayoutString (char *s)
 				{	// draw a ctf client block
 					int		score, ping;
 					char	block[80];
+					rank_color_span_t span = {0};
 
 					token = COM_Parse (&s);
 					x = viddef.width/2 - 160 + atoi(token);
@@ -1700,10 +1776,13 @@ void SCR_ExecuteLayoutString (char *s)
 
 					sprintf(block, "%3d %3d %-12.12s", score, ping, ci->name);
 
-					if (value == cl.playernum)
-						DrawAltString (x, y, block);
-					else
-						DrawString (x, y, block);
+					span.start = strlen (block) - 12;
+					span.length = strlen (ci->name);
+					if (span.length > 12)
+						span.length = 12;
+					CL_JumpRankName (ci->name, &span.color);
+					SCR_DrawLayoutText (block, x, y, 0, value == cl.playernum ? 0x80 : 0,
+						false, &span);
 					continue;
 				}
 		}

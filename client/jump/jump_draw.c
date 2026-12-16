@@ -407,6 +407,20 @@ void SCR_DrawString (float x, float y, int flags, const char *text)
 	SCR_DrawStringEx (x, y, flags, MAX_STRING_CHARS, text, 0);
 }
 
+void R_DrawRankedGlyphs (int x, int y, const char *text, size_t length, uint32 color)
+{
+	uint32 saved = jump_draw_color;
+	char glyphs[MAX_STRING_CHARS];
+	size_t i;
+
+	jump_draw_color = (saved & 0xff000000u) | (color & 0x00ffffffu);
+	for (i = 0; i < length && i < sizeof (glyphs) - 1; i++)
+		glyphs[i] = text[i] & 127;
+	glyphs[i] = 0;
+	SCR_DrawStringEx (x, y, 0, (int)i, glyphs, 0);
+	jump_draw_color = saved;
+}
+
 void CL_JumpClearDraw (void)
 {
 	CL_JumpLayoutClear ();

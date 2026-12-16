@@ -1,5 +1,6 @@
 /* Native protocol 34/35 packet observation; no wire or scheduling changes. */
 #include "jump_compat.h"
+#include "jump_rank.h"
 #include "sh_netmeter.h"
 #include <limits.h>
 
@@ -57,6 +58,7 @@ void CL_JumpMoveFrame (void)
 void CL_JumpClientFrame (void)
 {
 	CL_JumpSyncGame ();
+	CL_JumpRankRun ();
 	CL_JumpUIFrame ();
 	if (!CL_JumpEnabled () || cls.state != ca_active)
 		return;

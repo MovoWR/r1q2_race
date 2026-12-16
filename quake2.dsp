@@ -216,6 +216,12 @@ SOURCE=.\client\jump\jump_servers.c
 SOURCE=.\client\jump\jump_servers_http.c
 # End Source File
 # Begin Source File
+SOURCE=.\client\jump\jump_rank.c
+# End Source File
+# Begin Source File
+SOURCE=.\client\jump\rank_color_data.c
+# End Source File
+# Begin Source File
 
 SOURCE=.\client\jump\jump_field.c
 # End Source File

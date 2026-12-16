@@ -108,6 +108,7 @@ void R_DrawFill8 (float x, float y, float w, float h, int color);
 void R_DrawStretchPic (float x, float y, float w, float h, const char *pic);
 void SCR_DrawString (float x, float y, int flags, const char *text);
 void R_SetColor (uint32 color);
+void R_DrawRankedGlyphs (int x, int y, const char *text, size_t length, uint32 color);
 void R_ClearColor (void);
 void R_SetScale (float scale);
 void R_SetFont (const char *font);

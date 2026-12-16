@@ -165,6 +165,8 @@ add_executable(r1q2 WIN32
     client/cl_timing.c
     client/cl_translate.c
     client/jump/jump_commands.c
+    client/jump/jump_rank.c
+    client/jump/rank_color_data.c
     client/jump/jump_config.c
     client/jump/sh_nerdstats.c
     client/jump/sh_netmeter.c

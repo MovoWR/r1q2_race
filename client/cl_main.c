@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "jump/jump.h"
 #include "jump/jump_editor.h"
 #include "jump/jump_servers.h"
+#include "jump/jump_rank.h"
 #include "../qcommon/md3_format.h"
 
 #define CL_VERSION_REPLY "say \"" RACE_DETAILS " | " BUILDSTRING " " CPUSTRING "\"\n"
@@ -4777,6 +4778,7 @@ void CL_Init (void)
 	CL_InitHTTPDownloads ();
 #endif
 
+	CL_JumpRankInit ();
 	CL_TranslateInit ();
 
 	FS_ExecConfig ("postinit.cfg");
@@ -4804,6 +4806,7 @@ void CL_Shutdown(void)
 	isdown = true;
 
 	CL_TranslateShutdown ();
+	CL_JumpRankShutdown ();
 	HUD_EditorShutdown ();
 
 #ifdef USE_CURL

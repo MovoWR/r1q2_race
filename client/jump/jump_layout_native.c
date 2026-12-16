@@ -61,7 +61,8 @@ static qboolean CL_NativeLayoutBegin (int id, qboolean console)
 		return false;
 	if (!scr_presentation || !scr_rich_presentation)
 		return false;
-	if (!console && (!CL_JumpEnabled () || !HUD_LayoutCount () || cls.state != ca_active || !cl.frame.valid))
+	if (!console && (!CL_JumpEnabled () || cls.state != ca_active || !cl.frame.valid ||
+		(id >= 0 && !HUD_LayoutCount ())))
 		return false;
 	width = CL_JumpViewportWidth ();
 	height = CL_JumpViewportHeight ();
@@ -106,6 +107,21 @@ void CL_JumpLayoutNativeBegin (int id)
 qboolean CL_ConsoleLayoutNativeBegin (int id)
 {
 	return CL_NativeLayoutBegin (id, true);
+}
+
+void CL_JumpDrawRankedSpan (int x, int y, const char *text, size_t length, int mask, unsigned color)
+{
+	/* Ordinary scoreboards can use the legacy renderer until a span needs tint. */
+	qboolean opened = !jump_native.active && CL_NativeLayoutBegin (-1, false);
+	size_t i;
+
+	if (jump_native.active)
+		R_DrawRankedGlyphs (x, y, text, length, color);
+	else
+		for (i = 0; i < length; i++, x += CHAR_WIDTH)
+			re.DrawChar (x, y, (unsigned char)text[i] ^ mask);
+	if (opened)
+		CL_JumpLayoutNativeEnd ();
 }
 
 void CL_JumpLayoutNativeEnd (void)
