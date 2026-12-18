@@ -31,15 +31,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //static int		tinyCount;
 //static int		tinyHunkCount;
 
-static int		hunkmaxsize;
-static int		bytes_used;
-static int		pagesize = 0;
-static int		bytes_allocated;
+static unsigned	hunkmaxsize;
+static unsigned	bytes_used;
+static unsigned	pagesize;
+static unsigned	bytes_allocated;	// committed pages, including final page padding
 
 //#define VIRTUAL_ALLOC_PROFILE 1
 
 #ifdef VIRTUAL_ALLOC_PROFILE
-static int		total_allocated;
+static uint64	total_allocated;
 static int		small_hits;
 #endif
 
@@ -56,9 +56,16 @@ static byte	*membase;
 //static BYTE *tempBuff;
 //static int tempBuffSize;;
 
+static unsigned Hunk_PageBytes (unsigned size)
+{
+	return (size + pagesize - 1) / pagesize * pagesize;
+}
+
 void *Hunk_Begin (int maxsize, int precommit)
 {
-	// reserve a huge chunk of memory, but don't commit any yet
+	if (maxsize <= 0 || precommit < 0 || precommit > maxsize)
+		Sys_Error ("Hunk_Begin: invalid size %d or precommit %d", maxsize, precommit);
+
 	bytes_used = 0;
 	bytes_allocated = 0;
 
@@ -79,17 +86,17 @@ void *Hunk_Begin (int maxsize, int precommit)
 #if VIRTUAL_ALLOC
 	if (precommit == maxsize)
 	{
-		membase = VirtualAlloc (NULL, precommit, MEM_COMMIT, PAGE_READWRITE);
-		bytes_allocated = precommit;
+		membase = VirtualAlloc (NULL, maxsize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 	}
 	else
 	{
 		membase = VirtualAlloc (NULL, maxsize, MEM_RESERVE, PAGE_NOACCESS);
 
-		if (precommit)
+		if (membase && precommit && !VirtualAlloc (membase, precommit, MEM_COMMIT, PAGE_READWRITE))
 		{
-			VirtualAlloc (membase, precommit, MEM_COMMIT, PAGE_READWRITE);
-			bytes_allocated = precommit;
+			VirtualFree (membase, 0, MEM_RELEASE);
+			membase = NULL;
+			Sys_Error ("VirtualAlloc precommit failed");
 		}
 	}
 
@@ -104,20 +111,18 @@ void *Hunk_Begin (int maxsize, int precommit)
 #endif
 	if (!membase)
 		Sys_Error ("VirtualAlloc reserve failed");
+	bytes_allocated = Hunk_PageBytes (precommit);
 	return (void *)membase;
 }
 
 void *Hunk_Alloc (int requested)
 {
-	int size;
-	int	pages;
+	const unsigned alignment = sizeof (void *);
+	unsigned	size, start, end;
 
 #if VIRTUAL_ALLOC || CREATE_HEAP
 	void	*buf;
 #endif
-
-	// round to cacheline
-	//size = (realsize+31)&~31;
 
 #if CREATE_HEAP
 	buf = HeapAlloc (membase, HEAP_NO_SERIALIZE, size);
@@ -134,45 +139,32 @@ void *Hunk_Alloc (int requested)
 
 #if VIRTUAL_ALLOC
 
-	// Keep pointer-bearing allocations aligned on both x86 and x64.
-	requested = (requested + (int)sizeof (void *) - 1) & ~((int)sizeof (void *) - 1);
+	// On growth skip only the current page's tail, keeping unused precommitted pages.
+	size = ((unsigned)requested + alignment - 1) & ~(alignment - 1);
+	start = size <= bytes_allocated - bytes_used ? bytes_used : Hunk_PageBytes (bytes_used);
+	if (requested < 0 || start > hunkmaxsize || size > hunkmaxsize - start)
+		Sys_Error ("Hunk_Alloc overflow: %d bytes at offset %u exceed the %u reserved", requested, start, hunkmaxsize);
 
-	if (requested <= bytes_allocated - bytes_used)
+	end = start + size;
+	if (end > bytes_allocated)
 	{
+		unsigned commit = Hunk_PageBytes (end) - bytes_allocated;
+
+		buf = VirtualAlloc (membase + bytes_allocated, commit, MEM_COMMIT, PAGE_READWRITE);
+		if (!buf)
+		{
+			FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, NULL, GetLastError(), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPTSTR) &buf, 0, NULL);
+			Sys_Error ("VirtualAlloc commit failed.\n%s", buf);
+		}
+		bytes_allocated += commit;
+	}
 #ifdef VIRTUAL_ALLOC_PROFILE
+	else
 		small_hits++;
 #endif
-		bytes_used += requested;
-		return membase + bytes_used - requested;
-	}
 
-	if (requested % pagesize == 0)
-		pages = requested / pagesize;
-	else
-		pages = 1 + requested / pagesize;
-
-	size = pagesize * pages;
-
-	//needs a new page
-	buf = VirtualAlloc (membase, bytes_allocated+size, MEM_COMMIT, PAGE_READWRITE);
-
-	//force the allocation on the new page boundary so as not to straddle pages
-	bytes_used = bytes_allocated;
-
-	bytes_allocated += size;
-
-	if (!buf)
-	{
-		FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, NULL, GetLastError(), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPTSTR) &buf, 0, NULL);
-		Sys_Error ("VirtualAlloc commit failed.\n%s", buf);
-	}
-
-	bytes_used += requested;
-
-	if (bytes_used > hunkmaxsize)
-		Sys_Error ("Hunk_Alloc overflow");
-
-	return (void *)(membase + bytes_used - requested);
+	bytes_used = end;
+	return membase + start;
 
 #endif
 #endif
@@ -193,7 +185,7 @@ int Hunk_End (void)
 #endif
 #ifdef VIRTUAL_ALLOC_PROFILE
 	total_allocated += bytes_allocated;
-	Com_Printf ("Allocated %d pages (%d bytes) for hunk %p, %d hits, total = %.2f MiB\n", LOG_GENERAL, bytes_allocated / pagesize, bytes_allocated, membase, small_hits, (float)total_allocated / 1024.0f / 1024.0f);
+	Com_Printf ("Allocated %u pages (%u bytes) for hunk %p, %d hits, total = %.2f MiB\n", LOG_GENERAL, bytes_allocated / pagesize, bytes_allocated, membase, small_hits, (double)total_allocated / 1024.0 / 1024.0);
 #endif
 #else
 	/**base = realloc (membase, cursize);
@@ -203,7 +195,7 @@ int Hunk_End (void)
 
 	//hunkcount++;
 //Com_Printf ("hunkcount: %i\n", hunkcount);
-	return bytes_used;
+	return (int)bytes_used;
 }
 
 void Hunk_Free (void *base)

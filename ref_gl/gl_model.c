@@ -261,15 +261,7 @@ void Mod_Init (void)
 
 #define MODEL_HASH_SIZE	32
 
-typedef struct mscache_s
-{
-	char				name[MAX_QPATH];
-	struct mscache_s	*hash_next;
-	int					size;
-} mscache_t;
-
 static model_t		*models_hash[MODEL_HASH_SIZE];
-static mscache_t	*model_size_cache[MODEL_HASH_SIZE];
 
 enum
 {
@@ -325,11 +317,9 @@ model_t *Mod_ForName (char *name, qboolean crash)
 {
 	model_t		*mod;
 	model_t		*modelhash;
-	mscache_t	*model_size;
 	byte		*buf;
 	int			i;
 	unsigned	hash;
-	int variable_brush_hunk = 0;
 
 	Mod_FreePendingLoad ();
 
@@ -357,12 +347,6 @@ model_t *Mod_ForName (char *name, qboolean crash)
 		{
 			return modelhash;
 		}
-	}
-
-	for (model_size = model_size_cache[hash]; model_size; model_size = model_size->hash_next)
-	{
-		if (!strcmp (model_size->name, name))
-			break;
 	}
 
 	//
@@ -537,22 +521,10 @@ model_t *Mod_ForName (char *name, qboolean crash)
 					return NULL;
 				}
 			}
-			if (qbsp)
-			{
-				variable_brush_hunk = 1;
-				loadmodel->extradata = Hunk_Begin (qbsp_reserve, 0);
-			}
-			else if (bspx_status > 0)
-			{
-				/* A cached exact classic size can belong to older bytes with
-				 * the same name. Reserve a bounded, growable map hunk instead. */
-				variable_brush_hunk = 1;
-				loadmodel->extradata = Hunk_Begin (64 * 1024 * 1024, 0);
-			}
-			else if (model_size)
-				loadmodel->extradata = Hunk_Begin (model_size->size, model_size->size);
-			else
-				loadmodel->extradata = Hunk_Begin (0x1000000, 0);
+			/* Large Jump maps need more than the old 16 MiB, and a size cached
+			 * by name can belong to older bytes. Reserve a growable map hunk;
+			 * only the pages actually used are committed. */
+			loadmodel->extradata = Hunk_Begin (qbsp ? qbsp_reserve : 64 * 1024 * 1024, 0);
 			Mod_LoadBrushModel (mod, buf);
 			break;
 		}
@@ -566,27 +538,10 @@ model_t *Mod_ForName (char *name, qboolean crash)
 	{
 		loadmodel->extradatasize = 0;
 	}
-	else if (mod->type == mod_alias || mod->type == mod_md3 || mod->type == mod_sprite || variable_brush_hunk)
-	{
-		// Checked model sizes may change when an asset is replaced in place.
-		loadmodel->extradatasize = Hunk_End ();
-	}
-	else if (model_size)
-	{
-		loadmodel->extradatasize = model_size->size;
-	}
 	else
 	{
+		// Model sizes may change when an asset is replaced in place.
 		loadmodel->extradatasize = Hunk_End ();
-
-		model_size = malloc (sizeof(*model_size));
-		if (!model_size)
-			ri.Sys_Error (ERR_FATAL, "Mod_ForName: out of memory");
-		strcpy (model_size->name, mod->name);
-		model_size->size = loadmodel->extradatasize;
-		model_size->hash_next = model_size_cache[hash];
-
-		model_size_cache[hash] = model_size;
 	}
 
 	if (mod->type == mod_alias)
@@ -5547,9 +5502,6 @@ Mod_FreeAll
 void Mod_FreeAll (void)
 {
 	int		i;
-#ifdef REF_HARD_LINKED
-	mscache_t *cache, *next;
-#endif
 
 	Mod_FreePendingLoad ();
 	for (i=0 ; i<mod_numknown ; i++)
@@ -5559,16 +5511,7 @@ void Mod_FreeAll (void)
 	}
 
 #ifdef REF_HARD_LINKED
-	/* Do not retain names or cached allocation sizes across renderer/mod reloads. */
-	for (i = 0; i < MODEL_HASH_SIZE; i++)
-	{
-		for (cache = model_size_cache[i]; cache; cache = next)
-		{
-			next = cache->hash_next;
-			free (cache);
-		}
-		model_size_cache[i] = NULL;
-	}
+	/* Do not retain names across renderer/mod reloads. */
 	memset (models_hash, 0, sizeof (models_hash));
 	memset (mod_known, 0, sizeof (mod_known));
 	mod_numknown = 0;
