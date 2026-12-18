@@ -5,6 +5,7 @@
 
 void CL_JumpRankInit (void);
 void CL_JumpRankRun (void);
+void CL_JumpRankBeforeConnect (void);
 void CL_JumpRankShutdown (void);
 
 bool CL_JumpRankColors (void);

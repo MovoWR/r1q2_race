@@ -8,8 +8,9 @@
 typedef struct {
     char name[RANK_COLOR_NAME_LIMIT + 1];
     size_t length;
-    uint32_t color;
+    unsigned rank;
     bool ascii;
+    rank_color_stats_t stats;
 } rank_color_player_t;
 
 struct rank_color_table_s {
@@ -229,41 +230,89 @@ static bool SkipValue(rank_json_t *json, unsigned depth)
     return Number(json);
 }
 
-static bool Rank(rank_json_t *json, unsigned *rank)
+static bool StatValue(rank_json_t *json, unsigned *result, bool percentage)
 {
     char text[RANK_COLOR_NAME_LIMIT];
     const unsigned char *start;
     size_t length;
+
     SkipSpace(json);
     if (json->cursor < json->end && *json->cursor == '"') {
         if (!String(json, text, sizeof(text), &length) || length > sizeof(text))
             return false;
         start = (const unsigned char *)text;
+        if (percentage && length && start[length - 1] == '%')
+            length--;
     } else {
         start = json->cursor;
         if (!Number(json))
             return false;
         length = (size_t)(json->cursor - start);
     }
-    if (!length)
+    if (!length || !Digit(start[0]))
         return false;
-    unsigned value = 0;
+
+    unsigned value = 0, decimals = 0;
+    bool fraction = false;
     for (size_t i = 0; i < length; i++) {
-        if (!Digit(start[i]))
+        if (percentage && !fraction && start[i] == '.') {
+            fraction = true;
+            continue;
+        }
+        if (!Digit(start[i]) || (fraction && ++decimals > 2))
             return false;
         unsigned digit = start[i] - '0';
         if (value > (UINT_MAX - digit) / 10)
             return false;
         value = value * 10 + digit;
     }
-    if (!value)
+    if (fraction && !decimals)
         return false;
-    *rank = value;
+    if (percentage) {
+        while (decimals++ < 2) {
+            if (value > UINT_MAX / 10)
+                return false;
+            value *= 10;
+        }
+    }
+    *result = value;
     return true;
 }
 
-static uint32_t RankColor(unsigned rank)
+static bool Statistic(rank_json_t *json, const char *key, size_t length,
+                      rank_color_stats_t *stats)
 {
+    const struct {
+        const char *name;
+        unsigned flag;
+        unsigned *value;
+    } fields[] = {
+        { "score",       RANK_STAT_SCORE,       &stats->score },
+        { "score_rank",  RANK_STAT_SCORE_RANK,  &stats->score_rank },
+        { "points",      RANK_STAT_POINTS,      &stats->points },
+        { "points_rank", RANK_STAT_POINTS_RANK, &stats->points_rank },
+        { "maps",        RANK_STAT_MAPS,        &stats->maps },
+        { "map_rank",    RANK_STAT_MAP_RANK,    &stats->map_rank },
+        { "1st",         RANK_STAT_FIRSTS,      &stats->firsts },
+        { "2nd",         RANK_STAT_SECONDS,     &stats->seconds },
+        { "3rd",         RANK_STAT_THIRDS,      &stats->thirds }
+    };
+
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        if (length != strlen(fields[i].name) || memcmp(key, fields[i].name, length))
+            continue;
+        if ((stats->present & fields[i].flag) ||
+            !StatValue(json, fields[i].value, fields[i].flag == RANK_STAT_SCORE))
+            return false;
+        stats->present |= fields[i].flag;
+        return true;
+    }
+    return SkipValue(json, 1);
+}
+
+uint32_t RankColor_ForRank(unsigned rank)
+{
+    if (!rank) return 0;
     // Native MakeColor ordering: the least significant byte is red.
     if (rank <= 3)  return UINT32_C(0xff00ffff);
     if (rank <= 15) return UINT32_C(0xff008cff);
@@ -276,7 +325,6 @@ static uint32_t RankColor(unsigned rank)
 static bool Player(rank_json_t *json, rank_color_player_t *player)
 {
     bool have_name = false, have_rank = false;
-    unsigned rank = 0;
     if (!Consume(json, '{'))
         return false;
     do {
@@ -300,18 +348,26 @@ static bool Player(rank_json_t *json, rank_color_player_t *player)
             }
             have_name = true;
         } else if (length == 4 && !memcmp(key, "Rank", 4)) {
-            if (have_rank || !Rank(json, &rank))
+            if (have_rank || !StatValue(json, &player->rank, false) || !player->rank)
                 return false;
             have_rank = true;
-        } else if (!SkipValue(json, 0)) {
+        } else if (!Statistic(json, key, length, &player->stats)) {
             return false;
         }
-        if (Consume(json, '}')) {
-            player->color = RankColor(rank);
+        if (Consume(json, '}'))
             return have_name && have_rank;
-        }
     } while (Consume(json, ','));
     return false;
+}
+
+static int ComparePlayers(const void *a, const void *b)
+{
+    const rank_color_player_t *player_a = a, *player_b = b;
+    if (player_a->rank < player_b->rank)
+        return -1;
+    if (player_a->rank > player_b->rank)
+        return 1;
+    return strcmp(player_a->name, player_b->name);
 }
 
 rank_color_table_t *RankColor_Parse(const char *text, size_t length)
@@ -340,8 +396,10 @@ rank_color_table_t *RankColor_Parse(const char *text, size_t length)
         } while (true);
     }
     SkipSpace(&json);
-    if (json.cursor == json.end)
+    if (json.cursor == json.end) {
+        qsort(table->players, table->count, sizeof(table->players[0]), ComparePlayers);
         return table;
+    }
 fail:
     free(table);
     return NULL;
@@ -355,6 +413,18 @@ void RankColor_Free(rank_color_table_t *table)
 size_t RankColor_Count(const rank_color_table_t *table)
 {
     return table ? table->count : 0;
+}
+
+bool RankColor_Entry(const rank_color_table_t *table, size_t index, rank_color_entry_t *entry)
+{
+    if (!table || !entry || index >= table->count)
+        return false;
+    const rank_color_player_t *player = &table->players[index];
+    entry->name = player->name;
+    entry->rank = player->rank;
+    entry->color = player->ascii ? RankColor_ForRank(player->rank) : 0;
+    entry->stats = player->stats;
+    return true;
 }
 
 static unsigned Fold(unsigned c)
@@ -451,7 +521,7 @@ bool RankColor_Name(const rank_color_table_t *table, const char *name, uint32_t 
             match = player;
         }
         if (match) {
-            *color = match->color;
+            *color = RankColor_ForRank(match->rank);
             return true;
         }
     }
@@ -486,7 +556,7 @@ static bool Field(const rank_color_table_t *table, const char *text, size_t star
         if (match) {
             span->start = start + (right ? width - match->length : 0);
             span->length = match->length;
-            span->color = match->color;
+            span->color = RankColor_ForRank(match->rank);
             return true;
         }
     }

@@ -37,6 +37,7 @@ static con_prompt_t console_prompt, message_prompt;
 static qboolean console_interactive, console_remote, console_height_sync;
 static uint32_t con_rank_colors[CON_TEXTSIZE];
 static rank_color_span_t con_rank_span;
+static qboolean con_skip_notify;
 static netadr_t console_remote_address;
 static char console_remote_password[128];
 extern char key_lines[32][MAXCMDLINE];
@@ -865,6 +866,11 @@ static void Con_Linefeed (void)
 		con.display = con.current;
 }
 
+void Con_SkipNotify (qboolean skip)
+{
+	con_skip_notify = skip;
+}
+
 void Con_SetRankSpan (unsigned color, size_t start, size_t length)
 {
 	con_rank_span.color = color;
@@ -925,7 +931,7 @@ void Con_Print (const char *txt)
 			Con_Linefeed ();
 		// mark time for transparent overlay
 			if (con.current >= 0)
-				con.times[con.current % NUM_CON_TIMES] = cls.realtime;
+				con.times[con.current % NUM_CON_TIMES] = con_skip_notify ? 0 : cls.realtime;
 		}
 
 		switch (c)

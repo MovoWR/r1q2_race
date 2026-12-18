@@ -889,6 +889,9 @@ void CL_Reconnect_f (void)
 		return;
 	}
 
+	if (cls.servername[0] || cls.lastservername[0])
+		CL_JumpRankBeforeConnect ();
+
 	if (cls.servername[0])
 	{
 		if (cls.state >= ca_connected) {
@@ -931,6 +934,7 @@ void CL_CheckForResend (void)
 	// then connect
 	if (cls.state == ca_disconnected && Com_ServerState() )
 	{
+		CL_JumpRankBeforeConnect ();
 		cls.state = ca_connecting;
 		strcpy (cls.servername, "localhost");
 		// we don't need a challenge on the localhost
@@ -1051,6 +1055,7 @@ void CL_Connect_f (void)
 		cls.serverProtocol = 0;
 	}
 
+	CL_JumpRankBeforeConnect ();
 	cls.state = ca_connecting;
 	Q_strncpy (cls.servername, server, sizeof(cls.servername)-1);
 	strcpy (cls.lastservername, cls.servername);
@@ -1724,6 +1729,7 @@ void CL_ConnectionlessPacket (void)
 		else
 		{
 			Com_Printf ("Received %s from %s -- beginning connection.\n", LOG_CLIENT, c, NET_AdrToString (&net_from));
+			CL_JumpRankBeforeConnect ();
 			strcpy (cls.servername, NET_AdrToString (&net_from));
 			cls.state = ca_connecting;
 			cls.connect_time = -99999;

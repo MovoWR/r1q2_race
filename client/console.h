@@ -61,6 +61,7 @@ void Con_SetRankSpan (unsigned color, size_t start, size_t length);
 //void Con_CenteredPrint (const char *text);
 void Con_DrawNotify (void);
 void Con_ClearNotify (void);
+void Con_SkipNotify (qboolean skip);
 void Con_ToggleConsole_f (void);
 void Con_KeyEvent (int key);
 void Con_MessageKeyEvent (int key);

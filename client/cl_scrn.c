@@ -630,7 +630,7 @@ void SCR_DrawChatHud (void)
 {
 	int		v;
 	int		i, j;
-	qboolean ranks = CL_JumpRankColors ();
+	qboolean ranks = CL_JumpRankColors () && CL_JumpEnabled ();
 
 	if (!scr_chathud_y->intvalue)
 		v = cl.refdef.height - (8 * (scr_chathud_lines->intvalue + 4));

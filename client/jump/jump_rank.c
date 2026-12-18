@@ -1,4 +1,4 @@
-/* Jump player name coloring, adapted from Q2PRO Race. */
+/* Jump leaderboard and player name coloring, adapted from Q2PRO Race. */
 #include "../client.h"
 #include "jump.h"
 #include "jump_rank.h"
@@ -12,7 +12,10 @@
 
 static cvar_t *cl_rank_colors;
 static rank_color_table_t *rank_table;
+static char rank_query[RANK_COLOR_NAME_LIMIT + 1];
+static qboolean rank_query_self;
 #ifdef JUMP_RANK_FETCH
+static qboolean rank_print_pending;
 static qboolean rank_attempted;
 
 #define RANK_URL "https://kex.q2jump.net/api/playerscores"
@@ -130,9 +133,200 @@ static void CL_JumpRankFinish (qboolean cancel)
 }
 #endif
 
+static void CL_JumpRankPrintLine (unsigned color, const char *text)
+{
+	Con_SetRankSpan (color, 0, strlen (text));
+	Com_Printf ("%s\n", LOG_CLIENT, text);
+	Con_SetRankSpan (0, 0, 0);
+}
+
+static void CL_JumpRankPrintEntry (const rank_color_entry_t *entry)
+{
+	char line[RANK_COLOR_NAME_LIMIT + 16];
+
+	Com_sprintf (line, sizeof (line), "%5u  %s", entry->rank, entry->name);
+	CL_JumpRankPrintLine (entry->color, line);
+}
+
+static void CL_JumpRankPrintList (void)
+{
+	static const struct
+	{
+		unsigned rank;
+		const char *text;
+	} legend[] = {
+		{ 1,  "1-3: Yellow" },
+		{ 4,  "4-15: Orange" },
+		{ 16, "16-30: Magenta" },
+		{ 31, "31-50: Blue" },
+		{ 51, "51-75: Light green" },
+		{ 76, "76+: White" }
+	};
+	rank_color_entry_t entry;
+	size_t i;
+
+	Com_Printf ("\nGlobal Jump leaderboard\n"
+		" Rank  Player\n"
+		"----------------------------------------\n", LOG_CLIENT);
+	for (i = 0; RankColor_Entry (rank_table, i, &entry); i++)
+		CL_JumpRankPrintEntry (&entry);
+	Com_Printf ("----------------------------------------\n"
+		"%u players published by the ranking service.\n"
+		"Ranks cached for this launch.\n"
+		"Rank colors:\n", LOG_CLIENT, (unsigned)RankColor_Count (rank_table));
+	for (i = 0; i < sizeof (legend) / sizeof (legend[0]); i++)
+		CL_JumpRankPrintLine (RankColor_ForRank (legend[i].rank), legend[i].text);
+	Com_Printf ("Use PgUp/PgDn to scroll the console.\n", LOG_CLIENT);
+}
+
+static void CL_JumpRankPrintStat (const char *label, unsigned present, unsigned value,
+	qboolean percent, unsigned ranked, unsigned rank)
+{
+	char text[32];
+
+	if (!present)
+		strcpy (text, "unavailable");
+	else if (percent)
+		Com_sprintf (text, sizeof (text), "%u.%02u%%", value / 100, value % 100);
+	else
+		Com_sprintf (text, sizeof (text), "%u", value);
+	if (ranked)
+		Com_Printf ("%-16s%s  (#%u)\n", LOG_CLIENT, label, text, rank);
+	else
+		Com_Printf ("%-16s%s\n", LOG_CLIENT, label, text);
+}
+
+static qboolean CL_JumpRankMatch (const char *name, int pass)
+{
+	size_t length;
+
+	if (pass == 0)
+		return !strcmp (name, rank_query);
+	if (pass == 1)
+		return !Q_stricmp (name, rank_query);
+	length = strlen (rank_query);
+	for (; *name; name++)
+		if (!Q_strncasecmp (name, rank_query, length))
+			return true;
+	return false;
+}
+
+static void CL_JumpRankPrintPlayer (void)
+{
+	rank_color_entry_t entry, selected = { 0 };
+	const rank_color_stats_t *stats = &selected.stats;
+	unsigned present;
+	size_t i, matches = 0;
+	int pass;
+
+	/* Prefer exact spelling. Never guess the local player's identity from a substring. */
+	for (pass = 0; pass < (rank_query_self ? 2 : 3); pass++)
+	{
+		for (i = 0; RankColor_Entry (rank_table, i, &entry); i++)
+		{
+			if (CL_JumpRankMatch (entry.name, pass))
+			{
+				selected = entry;
+				matches++;
+			}
+		}
+		if (matches)
+			break;
+	}
+
+	if (!matches)
+	{
+		Com_Printf ("Player \"%s\" not found in this downloaded ranking list.\n", LOG_CLIENT, rank_query);
+		return;
+	}
+	if (matches > 1)
+	{
+		Com_Printf ("\nPlayers matching \"%s\"; use a full name:\n", LOG_CLIENT, rank_query);
+		for (i = 0; RankColor_Entry (rank_table, i, &entry); i++)
+			if (CL_JumpRankMatch (entry.name, pass))
+				CL_JumpRankPrintEntry (&entry);
+		return;
+	}
+
+	present = stats->present;
+	Com_Printf ("\nGlobal Jump player\n Rank  Player\n", LOG_CLIENT);
+	CL_JumpRankPrintEntry (&selected);
+	Com_Printf ("\n", LOG_CLIENT);
+	CL_JumpRankPrintStat ("Score:", present & RANK_STAT_SCORE, stats->score, true,
+		present & RANK_STAT_SCORE_RANK, stats->score_rank);
+	CL_JumpRankPrintStat ("Points:", present & RANK_STAT_POINTS, stats->points, false,
+		present & RANK_STAT_POINTS_RANK, stats->points_rank);
+	CL_JumpRankPrintStat ("Maps completed:", present & RANK_STAT_MAPS, stats->maps, false,
+		present & RANK_STAT_MAP_RANK, stats->map_rank);
+	Com_Printf ("\n", LOG_CLIENT);
+	CL_JumpRankPrintStat ("1st places:", present & RANK_STAT_FIRSTS, stats->firsts, false, 0, 0);
+	CL_JumpRankPrintStat ("2nd places:", present & RANK_STAT_SECONDS, stats->seconds, false, 0, 0);
+	CL_JumpRankPrintStat ("3rd places:", present & RANK_STAT_THIRDS, stats->thirds, false, 0, 0);
+	Com_Printf ("\nRanks and stats cached for this launch.\n", LOG_CLIENT);
+}
+
+static void CL_JumpRankPrintResult (void)
+{
+	if (!rank_table)
+	{
+		Com_Printf ("Global ranks unavailable for this launch. Restart R1Q2 to try again.\n",
+			LOG_CLIENT | LOG_WARNING);
+		return;
+	}
+
+	Con_SkipNotify (true);
+	if (rank_query[0])
+		CL_JumpRankPrintPlayer ();
+	else
+		CL_JumpRankPrintList ();
+	Con_SkipNotify (false);
+}
+
+static void CL_JumpRank_f (void)
+{
+	const char *query = Cmd_Args2 (1);
+	qboolean self = Cmd_Argc () == 2 && !strcmp (query, "me");
+
+	if (self)
+		query = Cvar_VariableString ("name");
+	if ((Cmd_Argc () > 1 && !*query) || strlen (query) >= sizeof (rank_query))
+	{
+		Com_Printf ("Usage: rank [name|me]\n"
+			"Print the global Jump ranking or one player's stats.\n", LOG_CLIENT);
+		return;
+	}
+
+	/* A pending query must outlive the command buffer and any subsequent name change. */
+	strcpy (rank_query, query);
+	rank_query_self = self;
+#ifdef JUMP_RANK_FETCH
+	if (!rank_attempted || rank_request.thread)
+	{
+		rank_print_pending = true;
+		CL_JumpRankRun ();
+		if (rank_print_pending)
+		{
+			if (cls.state != ca_disconnected)
+				Com_Printf ("Global ranks are not cached; download deferred until disconnected.\n", LOG_CLIENT);
+			else
+				Com_Printf ("Loading global Jump ranks; the requested result will print when ready.\n", LOG_CLIENT);
+		}
+		return;
+	}
+#else
+	if (!rank_table)
+	{
+		Com_Printf ("Global ranks require a Windows client built with libcurl.\n", LOG_CLIENT | LOG_WARNING);
+		return;
+	}
+#endif
+	CL_JumpRankPrintResult ();
+}
+
 void CL_JumpRankInit (void)
 {
 	cl_rank_colors = Cvar_Get ("cl_rank_colors", "1", CVAR_ARCHIVE);
+	Cmd_AddCommand ("rank", CL_JumpRank_f);
 #ifdef JUMP_RANK_FETCH
 	rank_request.curl_ready = curl_global_init (CURL_GLOBAL_DEFAULT) == CURLE_OK;
 #endif
@@ -142,19 +336,54 @@ void CL_JumpRankInit (void)
 void CL_JumpRankRun (void)
 {
 #ifdef JUMP_RANK_FETCH
-	if (rank_request.thread)
+	if (!cl_rank_colors)
+		return;
+
+	/* Only install a new snapshot while disconnected. */
+	if (cls.state != ca_disconnected)
 	{
-		if (WaitForSingleObject (rank_request.thread, 0) == WAIT_OBJECT_0)
-			CL_JumpRankFinish (false);
+		if (rank_request.thread)
+		{
+			CL_JumpRankFinish (true);
+			rank_attempted = false;
+		}
+		return;
 	}
-	else if (!rank_attempted && CL_JumpRankColors ())
+
+	if (!rank_attempted && (rank_print_pending || (CL_JumpRankColors () && CL_JumpEnabled ())))
 	{
 		rank_attempted = true;
 		InterlockedExchange (&rank_request.cancel, 0);
 		if (rank_request.curl_ready)
 			rank_request.thread = (HANDLE)_beginthreadex (NULL, 0, CL_JumpRankWorker, NULL, 0, NULL);
 		if (!rank_request.thread)
-			Com_Printf ("Could not load Jump name colors.\n", LOG_CLIENT | LOG_WARNING);
+			Com_Printf ("Could not start the global Jump rank download.\n", LOG_CLIENT | LOG_WARNING);
+	}
+
+	if (rank_request.thread)
+	{
+		if (WaitForSingleObject (rank_request.thread, 0) != WAIT_OBJECT_0)
+			return;
+		CL_JumpRankFinish (false);
+	}
+	if (rank_print_pending)
+	{
+		rank_print_pending = false;
+		CL_JumpRankPrintResult ();
+	}
+#endif
+}
+
+void CL_JumpRankBeforeConnect (void)
+{
+#ifdef JUMP_RANK_FETCH
+	/* A quick connect must not discard the startup request or change ranks mid-game. */
+	CL_JumpRankRun ();
+	if (rank_request.thread)
+	{
+		Com_Printf ("Waiting for global Jump ranks before connecting...\n", LOG_CLIENT);
+		CL_JumpRankFinish (false);
+		CL_JumpRankRun ();
 	}
 #endif
 }
@@ -163,7 +392,9 @@ void CL_JumpRankShutdown (void)
 {
 	if (!cl_rank_colors)
 		return;
+	Cmd_RemoveCommand ("rank");
 #ifdef JUMP_RANK_FETCH
+	rank_print_pending = false;
 	CL_JumpRankFinish (true);
 	rank_attempted = false;
 	if (rank_request.curl_ready)
@@ -179,18 +410,18 @@ void CL_JumpRankShutdown (void)
 
 bool CL_JumpRankColors (void)
 {
-	return cl_rank_colors && cl_rank_colors->intvalue && CL_JumpEnabled ();
+	return cl_rank_colors && cl_rank_colors->intvalue;
 }
 
 bool CL_JumpRankName (const char *name, uint32_t *color)
 {
-	return rank_table && CL_JumpRankColors () &&
+	return rank_table && CL_JumpRankColors () && CL_JumpEnabled () &&
 		RankColor_Name (rank_table, name, color);
 }
 
 bool CL_JumpRankLayout (const char *text, bool next_map, rank_color_span_t *span)
 {
-	return rank_table && CL_JumpRankColors () &&
+	return rank_table && CL_JumpRankColors () && CL_JumpEnabled () &&
 		RankColor_Layout (rank_table, text, next_map, span);
 }
 
